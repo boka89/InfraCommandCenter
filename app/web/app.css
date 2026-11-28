@@ -660,3 +660,4 @@ button.xs { padding: 2px 8px; font-size: 12px; }
 .hx-ask-f { display: flex; gap: 8px; }
 .hx-ask-f input { flex: 1; }
 .hx-page > .hx { height: calc(100vh - 112px); }
+.ip-map td:nth-child(6), .ip-map td:nth-child(7) { white-space: nowrap; }
