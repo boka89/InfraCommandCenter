@@ -89,9 +89,29 @@ function msgHtml(m, i) {
   if (m.role === "user") return `<div class="msg me"><div class="bubble">${md(m.text)}</div></div>`;
   const live = ["queued", "running"].includes(m.status);
   const body = m.text ? mdBlock(m.text) : live ? `<span class="faint">${m.status === "queued" ? "Queued…" : "Thinking…"}</span>` : "";
-  return `<div class="msg bot" ${live ? `id="hx-live" data-job="${esc(m.job || "")}"` : ""}><div class="steps" ${live ? 'id="hx-steps"' : ""}></div><div class="bubble">${body}${m.error ? `<div class="bad-text">${esc(m.error)}</div>` : ""}</div>
+  return `<div class="msg bot" ${live ? `id="hx-live" data-job="${esc(m.job || "")}"` : ""}><div class="steps" ${live ? 'id="hx-steps"' : ""}></div><div class="bubble">${body}${m.error ? `<div class="bad-text">${esc(m.error)}</div>` : ""}</div>${live ? `<div id="hx-ask">${askHtml((S.hermes.find((x) => x.id === m.job) || {}).input)}</div>` : ""}
     <div class="hx-meta faint">${m.status && m.status !== "completed" ? `${esc(m.status)} · ` : ""}${m.job ? `<a href="#" data-joblog="${esc(m.job)}">log</a>` : ""}</div></div>`;
 }
+function askHtml(inp) {
+  if (!inp) return "";
+  const appr = inp.kind === "approval";
+  return `<div class="hx-ask"><div class="hx-ask-h"><span class="sdot need"></span><b>${esc(AGENT())} ${appr ? "asks for approval" : "needs your input"}</b></div>
+    ${inp.question ? `<div class="hx-ask-q">${appr ? `<code>${esc(inp.question)}</code>` : mdBlock(inp.question)}</div>` : ""}
+    ${inp.choices && inp.choices.length ? `<div class="hx-ask-c">${inp.choices.map((c) => `<button class="${appr && c === "deny" ? "ghost danger" : "ghost"}" data-answer="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}
+    ${appr ? "" : `<div class="hx-ask-f"><input id="hx-ans" placeholder="Type your answer…" autocomplete="off"><button class="primary" id="hx-ans-send">Send</button></div>`}</div>`;
+}
+function paintInput(inp) { const el = $("#hx-ask"); if (el) el.innerHTML = askHtml(inp); }
+async function hxAnswer(ans) {
+  const live = $("#hx-live"); if (!live || !ans) return;
+  try { await papi("POST", `/hermes/jobs/${live.dataset.job}/answer`, { answer: ans }); paintInput(null); const j = S.hermes.find((x) => x.id === live.dataset.job); if (j) j.input = null; loadHermes(); }
+  catch (e) { alert(e.message); }
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-answer]"); if (a) { e.preventDefault(); return hxAnswer(a.dataset.answer); }
+  if (e.target.closest("#hx-ans-send")) { e.preventDefault(); return hxAnswer(($("#hx-ans")?.value || "").trim()); }
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "hx-ans") { e.preventDefault(); hxAnswer(e.target.value.trim()); } }, true);
+
 function mainHtml() {
   const r = hxR();
   if (r.c) {
@@ -130,9 +150,31 @@ function mainHtml() {
     ${composer(`Message ${AGENT()}…`)}`;
 }
 
+/* ---------------- status strip: chats where the AI is busy, waits for you, or has an unread answer ---------------- */
+const HX_ST = { input: ["need", "Input required"], working: ["busy", "Working"], ready: ["ok", "Ready"] };
+function stripHtml() {
+  const mine = S.hx.chats.filter((c) => !c.archived && HX_ST[c.state]).map((c) => {
+    const j = S.hermes.find((x) => x.chat === c.id && (x.status === "running" || x.status === "queued"));
+    return { href: `#/hermes?c=${c.id}`, title: c.title, st: c.state, sub: c.state === "input" ? (j && j.input ? (j.input.kind === "approval" ? "approve a command" : "answer a question") : c.asks ? "asks you something" : "run failed, take a look") : c.state === "working" ? `working · ${ago(j ? j.started || j.created : c.updated)}` : "ready", t: c.updated, on: hxR().c === c.id };
+  });
+  const runs = S.hermes.filter((j) => j.kind !== "chat" && (j.status === "running" || j.status === "queued")).map((j) => ({
+    job: j.id, title: j.title, st: j.input ? "input" : "working", sub: `${j.kind === "alarm" ? "alarm fix" : "Planner task"} · ${j.input ? "answer a question" : `working · ${ago(j.started || j.created)}`}`, t: j.created }));
+  const all = [...mine, ...runs].sort((a, b) => ["input", "working", "ready"].indexOf(a.st) - ["input", "working", "ready"].indexOf(b.st) || b.t - a.t);
+  if (!all.length) return `<div class="hx-strip empty"><span class="faint">No open AI threads. ${esc(AGENT())} is idle.</span></div>`;
+  return `<div class="hx-strip">${all.map((x) => `<a class="hx-chip ${x.on ? "on" : ""}" ${x.href ? `href="${x.href}"` : `href="#" data-job="${esc(x.job)}"`} title="${esc(HX_ST[x.st][1])}">
+      <span class="sdot ${HX_ST[x.st][0]}"></span><span class="hx-chip-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></a>`).join("")}</div>`;
+}
+function paintStrip() { const el = $("#hx-strip-wrap"); if (el) el.innerHTML = stripHtml(); }
+window.hxTick = () => { if (current === "hermes") paintStrip(); };
+window.hxStatusChanged = async () => {
+  await hxLoad(); paintStrip(); paintSide();
+  const live = $("#hx-live");
+  if (live) { const j = S.hermes.find((x) => x.id === live.dataset.job); paintInput(j ? j.input : null); }
+};
+
 PAGES.hermes = () => {
   if (!S.hx.loaded) hxLoad().then(() => { if (current === "hermes") { S.forceRender = true; render(); } });
-  return `<div class="hx" id="hx"><aside class="hx-side" id="hx-side">${sideHtml()}</aside><section class="hx-main" id="hx-main">${mainHtml()}</section></div>`;
+  return `<div class="hx-page"><div id="hx-strip-wrap">${S.hx.loaded ? stripHtml() : ""}</div><div class="hx" id="hx"><aside class="hx-side" id="hx-side">${sideHtml()}</aside><section class="hx-main" id="hx-main">${mainHtml()}</section></div></div>`;
 };
 window.hermesAfterRender = () => {
   const r = hxR();
@@ -160,11 +202,14 @@ function follow(jobId) {
     else if (ev.event?.startsWith("run.") && ev.output) { out = ev.output; b.innerHTML = mdBlock(out); }
     else if (ev.event === "tool.started" && st) st.insertAdjacentHTML("beforeend", `<span class="step" title="${esc(ev.preview || "")}">${esc(ev.tool)}</span>`);
     else if (ev.event === "approval.request" && st) st.insertAdjacentHTML("beforeend", `<span class="step warn">approval${ev.auto_approved ? " (auto)" : ""}</span>`);
+    else if (ev.event === "input.request") { const j = S.hermes.find((x) => x.id === jobId); if (j) j.input = ev; paintInput(ev); paintStrip(); }
+    else if (ev.event === "input.settled") { paintInput(null); paintStrip(); }
     if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 200) box.scrollTop = box.scrollHeight;
   }, async () => {
     S.hx.liveJob = null;
     const id = S.hx.chat && S.hx.chat.id;
-    setTimeout(async () => { if (id) await hxLoadChat(id); if (current === "hermes") { paintMain(); hxRefreshSide(); } }, 700);
+    // reload (and so mark read) only the chat that is on screen, never a chat the user has left
+    setTimeout(async () => { if (current !== "hermes") return; if (id && hxR().c === id) await hxLoadChat(id); paintMain(); hxRefreshSide(); paintStrip(); }, 700);
   });
 }
 

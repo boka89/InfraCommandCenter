@@ -887,10 +887,22 @@ def save_chat(user, c):
     os.replace(path + ".tmp", path)
 
 
+def _asks(text):
+    """the answer ends by asking the user something (a question in its last paragraph) -> input required"""
+    t = re.sub(r"```.*?```", "", text, flags=re.S).strip()
+    last = re.split(r"\n\s*\n", t)[-1] if t else ""
+    return "?" in last[-400:]
+
+
 def chat_meta(c):
     last = c["messages"][-1] if c.get("messages") else None
     running = bool(last and last.get("role") == "assistant" and last.get("status") in ("queued", "running"))
-    return {k: c.get(k) for k in ("id", "title", "folder", "pinned", "archived", "created", "updated", "unread")} | {"running": running, "count": len(c.get("messages") or [])}
+    j = JOBS.get((last or {}).get("job") or "") if running else None
+    # input = the agent waits for you (question/approval) or the run failed; working = running; ready = finished, not read yet
+    asks = bool(c.get("unread") and last and last.get("status") == "completed" and _asks(last.get("text") or ""))
+    state = "input" if (j and j.get("input")) or asks or (c.get("unread") and last and last.get("status") in ("failed", "interrupted")) else \
+        "working" if running else "ready" if c.get("unread") else ""
+    return {k: c.get(k) for k in ("id", "title", "folder", "pinned", "archived", "created", "updated", "unread")} | {"running": running, "state": state, "asks": asks, "count": len(c.get("messages") or [])}
 
 
 def list_chats(user, q=""):
@@ -1015,12 +1027,39 @@ def save_jobs():
     os.replace(JOBS_FILE + ".tmp", JOBS_FILE)
 
 
+def watch_inputs():
+    """poll running runs for pending prompts (clarify questions; approvals when auto-approve is off) -> j['input']"""
+    while True:
+        time.sleep(3)
+        for j in [x for x in list(JOBS.values()) if x.get("status") == "running" and x.get("run_id")]:
+            try:
+                st = hermes("GET", f"/v1/runs/{j['run_id']}", timeout=8) or {}
+            except Exception:  # noqa: BLE001 — run store not reachable / legacy run: keep the last state
+                continue
+            pend = [p for p in st.get("pending_controls") or [] if p.get("kind") == "clarify" or (p.get("kind") == "approval" and not AUTO_APPROVE)]
+            if not pend and st.get("status") == "waiting_for_approval" and not AUTO_APPROVE and st.get("approval"):
+                a = st["approval"]
+                pend = [{"kind": "approval", "prompt_id": a.get("request_id"), "question": a.get("description") or a.get("command"), "choices": a.get("choices") or ["once", "deny"]}]
+            new = None
+            if pend:
+                p = pend[0]
+                new = {"kind": p.get("kind"), "id": p.get("prompt_id") or p.get("request_id"), "gen": st.get("execution_generation", p.get("execution_generation")),
+                       "question": str(p.get("question") or p.get("command") or "")[:4000], "choices": [str(c)[:300] for c in (p.get("choices") or [])][:12]}
+            old = j.get("input")
+            if (old or {}).get("id") != (new or {}).get("id"):
+                j["input"] = new
+                _push_event(j, {"event": "input.request", **{k: new[k] for k in ("kind", "question", "choices")}} if new else {"event": "input.settled"})
+
+
 def public_job(j, full=False):
     keys = ["id", "kind", "title", "user", "status", "created", "started", "finished", "task", "alarm", "run_id"]
     if full:
         keys += ["output", "error", "prompt", "conv"]
     out = {k: j.get(k) for k in keys}
     out["summary"] = (j.get("output") or j.get("error") or "")[:400] if j.get("status") in TERMINAL else ""
+    inp = j.get("input") if j.get("status") == "running" else None
+    out["input"] = {k: inp[k] for k in ("kind", "question", "choices")} if inp else None
+    out["chat"] = j.get("chat")
     return out
 
 
@@ -1627,6 +1666,28 @@ class H(BaseHTTPRequestHandler):
                                             **{k: (t.get(k) or "—") for k in ("section", "prio", "status", "due", "owner", "title", "details")})
                 j = start_job("task", s, t["title"], prompt, task={"i": i, "title": t["title"], "section": t["section"]})
                 return self.send(202, public_job(j))
+            m = re.fullmatch(r"/papi/hermes/jobs/([0-9a-f]{12})/answer", p)
+            if m:  # answer the agent's question (clarify) or an approval prompt
+                j = JOBS.get(m.group(1))
+                inp = (j or {}).get("input")
+                if not j or not inp or j.get("status") != "running":
+                    return self.send(409, {"error": "Nothing is waiting for an answer (any more)."})
+                ans = clean(b.get("answer"), 4000)
+                if not ans:
+                    return self.send(400, {"error": "Empty answer."})
+                if inp["kind"] == "approval" and ans not in inp["choices"]:
+                    return self.send(400, {"error": f"Choose one of: {', '.join(inp['choices'])}"})
+                body = {"request_id": inp["id"], "execution_generation": inp["gen"], ("answer" if inp["kind"] == "clarify" else "choice"): ans}
+                if inp["gen"] is None:
+                    body.pop("execution_generation")
+                try:
+                    hermes("POST", f"/v1/runs/{j['run_id']}/{'clarify' if inp['kind'] == 'clarify' else 'approval'}", body)
+                except urllib.error.HTTPError as ex:
+                    return self.send(409, {"error": f"{assistant_name()} did not accept the answer ({ex.code})."})
+                j["input"] = None
+                _push_event(j, {"event": "input.settled", "answer": ans})
+                log("answer", s["u"], j["id"], inp["kind"])
+                return self.send(200, {"ok": True})
             m = re.fullmatch(r"/papi/hermes/jobs/([0-9a-f]{12})/stop", p)
             if m:
                 j = JOBS.get(m.group(1))
@@ -1821,6 +1882,8 @@ def main():
     log(f"ICC {VERSION} · auth: {','.join(PROVIDERS)} · agent: {HERMES or 'none'} · metrics: {METRICS_URL or 'none'}")
     if "local" in PROVIDERS and not local_users():
         log("WARNING: local sign-in is enabled but there are no users (set ICC_ADMIN_USER + ICC_ADMIN_PASSWORD or mount ICC_USERS_FILE)")
+    if HERMES:
+        threading.Thread(target=watch_inputs, daemon=True).start()
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
     srv.daemon_threads = True
     log("icc-api listening on", PORT)

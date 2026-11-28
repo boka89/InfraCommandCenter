@@ -98,12 +98,20 @@ const needLogin = (fn) => (S.me ? fn() : openLogin());
 /* ---------- sidebar: Hermes box + user ---------- */
 const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; };
 function renderSide() {
-  const box = $("#hermes-mini"); if (!box) return;
+  // the Hermes menu item shows only the number of active AI threads (red when one of them waits for input)
   const act = S.hermes.filter((j) => j.status === "running" || j.status === "queued");
-  const last = S.hermes.find((j) => !act.includes(j));
-  box.innerHTML = `<button class="ghost hermes-btn ${act.length ? "busy" : ""}" id="hermes-box" title="What ${esc(AGENT())} is executing">
-      <span class="hdot ${act.length ? "on" : ""}"></span><span class="hb-main"><b>${esc(AGENT())}</b>
-      <small>${act.length ? act.map((j) => `${j.status === "queued" ? "Queued" : "Running"}: ${esc(j.kind === "chat" ? `chat with ${j.user}` : j.title)} · ${ago(j.started || j.created)}`).join("<br>") : last ? `Idle · last: ${esc(last.kind === "chat" ? "chat" : last.title).slice(0, 38)} (${esc(last.status)})` : "Idle"}</small></span></button>`;
+  const nav = $('#nav a[data-r="hermes"]');
+  if (nav) {
+    let b = nav.querySelector(".nav-count");
+    if (!act.length) b?.remove();
+    else {
+      if (!b) { b = document.createElement("span"); b.className = "nav-count"; nav.appendChild(b); }
+      const need = act.some((j) => j.input);
+      b.textContent = act.length; b.classList.toggle("need", need);
+      b.title = `${act.length} active ${AGENT()} thread${act.length === 1 ? "" : "s"}${need ? " · input required" : ""}`;
+    }
+  }
+  const box = $("#hermes-mini"); if (box) box.innerHTML = "";
   const me = $("#me-mini");
   if (me) me.innerHTML = S.me ? `<button class="ghost user-btn" id="user-btn" title="Settings"><span class="avatar sm">${esc(S.me.name.replace(/^Admin-/i, "").slice(0, 1))}</span><span class="hb-main"><b>${esc(S.me.name)}</b><small>${esc(S.me.user)}</small></span><span class="sp"></span><span class="faint">${icon("gear")}</span></button>` : "";
 }
@@ -111,8 +119,11 @@ S.hHealth = null;
 async function loadHermesHealth() { try { S.hHealth = await papi("GET", "/hermes/health"); } catch (e) { S.hHealth = { ok: false, error: e.message }; } }
 async function loadHermes() {
   const before = JSON.stringify(S.hermes.map((x) => [x.id, x.status]));
+  const beforeIn = JSON.stringify(S.hermes.map((x) => [x.id, x.status, !!x.input]));
   try { S.hermes = (await papi("GET", "/hermes/activity")).jobs; } catch (_) { /* portal-api down */ }
   renderSide();
+  if (current === "hermes" && beforeIn !== JSON.stringify(S.hermes.map((x) => [x.id, x.status, !!x.input])) && window.hxStatusChanged) window.hxStatusChanged();
+  else if (window.hxTick) window.hxTick(); // keeps "working · n min" current
   if (current === "alarms" && before !== JSON.stringify(S.hermes.map((x) => [x.id, x.status])) && $("#drawer").hidden) render();
 }
 function openActivity() {

@@ -4,8 +4,13 @@ All notable changes to ICC. The format follows [Keep a Changelog](https://keepac
 
 ## [0.3.0-alpha] — 2026-11-28
 
+### Fixed
+- A chat finishing in the background no longer marks the chat you opened last as read.
+
 ### Added
 - **Design › Networks (IPAM)**: VLAN map per site, DHCP scopes with usage bars, lease lists (IP, name, hostname, MAC, uplink device/port, dynamic/reserved/static), conflicts (static addresses inside a DHCP pool, duplicate IPs). The plan is `networks.yaml` in Git; UniFi controllers (UniFi OS with an API key, or the self-hosted Network app with a local user) fill in live usage.
+- **Hermes status strip** at the top of the Hermes page: every open AI thread (your chats plus running Planner/alarm runs) with a status dot: red = input required (the agent asks you something, waits for an approval/answer, or the run failed), orange = working, green = ready (answer not read yet). Questions asked through the agent's clarify tool and approval prompts (when auto-approve is off) are answered right in the chat.
+- The Hermes menu item shows only the number of active AI threads (red when one waits for input); the Hermes box in the sidebar footer is gone.
 - Drift between the Git plan and UniFi, with **Push to UniFi** (Git → controller, opt-in per controller with `write: true`, logged in the changelog, never deletes) and **Adopt** (controller → Git).
 
 ## [0.2.1-alpha] — 2026-11-28

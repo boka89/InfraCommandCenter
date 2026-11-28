@@ -635,3 +635,28 @@ button.hx-title:hover { border-color: var(--border2); }
 button.xs { padding: 2px 8px; font-size: 12px; }
 .ip-toast { position: fixed; right: 18px; bottom: 18px; z-index: 99; max-width: 460px; padding: 10px 14px; border-radius: 8px; background: var(--card, #1b2229); border: 1px solid var(--line, #333); box-shadow: 0 6px 24px rgba(0,0,0,.3); }
 .ip-toast.bad { border-color: var(--l3); }
+
+/* Hermes: menu count + status strip + questions from the agent */
+.nav-count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; display: inline-grid; place-items: center; font: 700 11.5px/1 var(--font); background: #f59e0b; color: #10161c; }
+.nav-count.need { background: #e5484d; color: #fff; }
+.hx-page { display: flex; flex-direction: column; gap: 10px; min-height: 0; height: 100%; }
+.hx-page > .hx { flex: 1; min-height: 0; }
+.hx-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: thin; }
+.hx-strip.empty { padding: 4px 2px; font-size: 13px; }
+.hx-chip { display: flex; align-items: center; gap: 9px; min-width: 180px; max-width: 280px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; text-decoration: none; flex: none; }
+.hx-chip:hover, .hx-chip.on { border-color: var(--accent); }
+.hx-chip-t { min-width: 0; display: flex; flex-direction: column; }
+.hx-chip-t b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx-chip-t small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sdot { width: 10px; height: 10px; border-radius: 99px; flex: none; }
+.sdot.need { background: #e5484d; box-shadow: 0 0 0 3px rgba(229,72,77,.25); }
+.sdot.busy { background: #f59e0b; animation: sdotpulse 1.4s ease-in-out infinite; }
+.sdot.ok { background: #30a46c; }
+@keyframes sdotpulse { 50% { opacity: .35; } }
+.hx-ask { margin: 8px 0 0; padding: 12px 14px; border: 1px solid rgba(229,72,77,.55); border-radius: 10px; background: rgba(229,72,77,.06); max-width: 760px; }
+.hx-ask-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.hx-ask-q { margin: 4px 0 8px; }
+.hx-ask-c { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.hx-ask-f { display: flex; gap: 8px; }
+.hx-ask-f input { flex: 1; }
+.hx-page > .hx { height: calc(100vh - 112px); }
