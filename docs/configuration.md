@@ -86,3 +86,25 @@ The files in [`example/config/`](../example/config) document every field in comm
 **changelog.md line**: ``- **Who** — `2026-11-25 10:00:00Z` — summary — [Link](url)``
 
 Icons for `logo:` are files in `app/web/icons/` or in the repository's `icons/` directory (served when the image has no icon of that name), taken from [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons). Built-in type icons are `type-*.svg`.
+
+
+## Networks (IPAM) {#networks}
+
+`networks.yaml` (override the path with `ICC_NETWORKS_FILE`) is the IP plan: VLANs, subnets, DHCP scopes and DHCP reservations, plus the UniFi controllers that run them. It is shown on **Design › Networks**:
+
+- **VLAN map** per site: VLAN, subnet, gateway, DHCP scope, scope usage (online dynamic leases / pool size) and address usage (leases + reservations + inventory addresses + gateway / usable hosts).
+- **Lease list** per network (click a row): IP, name, hostname, MAC, uplink device and port, and type: *dynamic* (from the pool), *reserved* (fixed IP) or *static* (outside the pool, or documented in the inventory). Inventory nodes are matched by IP and linked.
+- **Conflicts**: an inventory address inside the DHCP pool without a reservation, or one IP seen on several MACs.
+- **Drift**: every difference between the Git plan and the controller (name, VLAN, gateway/subnet, DHCP on/off, range, domain, reservations; networks or reservations that exist on only one side).
+  - **Push to UniFi** applies the ticked items to the controller (only controllers with `write: true`). Each push is written to the changelog. ICC never deletes anything on a controller, and it refuses to change the subnet or VLAN of the network the controller itself is reached through.
+  - **Adopt** copies the controller's values into `networks.yaml` (a Git commit). Use it once to import an existing network. Adopting rewrites the file, so comments are not kept.
+
+Controller credentials are environment variables whose names start with `ICC_UNIFI_`: `apiKeyEnv` (UniFi OS API key, *Settings › Control Plane › Integrations*) or `userEnv` + `passEnv` (local controller user; for pushes it needs the *Site Admin* role). Live data is cached for 30 s; `ICC_UNIFI_TIMEOUT` sets the request timeout (default 10 s). The Helm chart passes them through `extraEnv`, for example:
+
+```yaml
+extraEnv:
+  - name: ICC_UNIFI_HQ_API_KEY
+    valueFrom: {secretKeyRef: {name: icc-unifi, key: api-key}}
+```
+
+See `example/config/networks.yaml` for every field.

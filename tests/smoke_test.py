@@ -95,6 +95,11 @@ def main():
         check("chat folder", st == 200 and d["folders"][0]["name"] == "Branch", d)
         st, d, _ = call(op, "GET", "/papi/config")
         check("config files + history", st == 200 and any(f["path"] == "planner.md" and f["history"] for f in d["files"]), d)
+        st, d, _ = call(op, "GET", "/papi/ipam")
+        check("ipam plan (no controller credentials -> plan only)", st == 200 and len(d["networks"]) == 3 and d["controllers"][0]["error"]
+              and d["networks"][1]["vlan"] == 20 and d["networks"][0]["dhcp"]["size"] == 151 and any(l["type"] == "reserved" for l in d["networks"][0]["leases"]), d)
+        check("ipam push needs confirm", call(op, "POST", "/papi/ipam/apply", {"ids": ["x"]})[0] == 400)
+        check("ipam push of unknown change refused", call(op, "POST", "/papi/ipam/apply", {"ids": ["x"], "confirm": True})[0] == 409)
         st, d, _ = call(op, "GET", "/papi/activity")
         subj = [c["subject"] for c in d.get("changes", [])]
         check("activity attribution", st == 200 and any(s.startswith("planner: remove") for s in subj) and all(c["via"] in ("portal", "git") for c in d["changes"]), subj)

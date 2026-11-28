@@ -731,10 +731,11 @@ const _invRaw = PAGES.inventory;
 PAGES.topology = (p) => { S.f.view = "tree"; return _invRaw(p); };
 PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
 PAGES.config = () => (window.configPage ? window.configPage() : "");
+PAGES.networks = () => (window.networksPage ? window.networksPage() : "");
 PAGES.activity = (p) => (window.activityPage ? window.activityPage(p) : "");
-/* menu groups: Design = inventory/topology/services, Monitor = dashboards/kubernetes/alarms, Changelog = changes/admin activity */
+/* menu groups: Design = sites/inventory/topology/networks/services/config, Monitor = dashboards/kubernetes/alarms, Changelog = changes/admin activity */
 const GROUPS = {
-  design: [["sites", "Sites"], ["inventory", "Inventory"], ["topology", "Topology"], ["services", "Services"], ["config", "Config"]],
+  design: [["sites", "Sites"], ["inventory", "Inventory"], ["topology", "Topology"], ["networks", "Networks"], ["services", "Services"], ["config", "Config"]],
   monitor: [["monitoring", "Dashboards"], ["k8s", "Kubernetes"], ["alarms", "Alarms"]],
   changelog: [["changelog", "Changes"], ["activity", "Admin activity"]],
 };

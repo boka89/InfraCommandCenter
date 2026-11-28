@@ -2,6 +2,12 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.3.0-alpha] — 2026-11-28
+
+### Added
+- **Design › Networks (IPAM)**: VLAN map per site, DHCP scopes with usage bars, lease lists (IP, name, hostname, MAC, uplink device/port, dynamic/reserved/static), conflicts (static addresses inside a DHCP pool, duplicate IPs). The plan is `networks.yaml` in Git; UniFi controllers (UniFi OS with an API key, or the self-hosted Network app with a local user) fill in live usage.
+- Drift between the Git plan and UniFi, with **Push to UniFi** (Git → controller, opt-in per controller with `write: true`, logged in the changelog, never deletes) and **Adopt** (controller → Git).
+
 ## [0.2.1-alpha] — 2026-11-28
 
 ### Fixed

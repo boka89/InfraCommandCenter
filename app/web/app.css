@@ -611,3 +611,27 @@ button.hx-title:hover { border-color: var(--border2); }
 .dcontent .tabbed-set > input:nth-child(9):checked ~ .tabbed-content > .tabbed-block:nth-child(9) { display: block; }
 .dcontent .tabbed-set > input:nth-child(10):checked ~ .tabbed-labels > label:nth-child(10) { color: var(--accent); border-bottom-color: var(--accent); }
 .dcontent .tabbed-set > input:nth-child(10):checked ~ .tabbed-content > .tabbed-block:nth-child(10) { display: block; }
+
+/* Design › Networks (IPAM) */
+.ip-ctrl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.ip-ctrl .pill { display: inline-flex; gap: 6px; align-items: center; }
+.ip-map { margin-bottom: 14px; }
+.ip-map .tbl td { vertical-align: middle; }
+.ip-map .bar { width: 90px; display: inline-block; vertical-align: middle; }
+.ip-num { font: 12px/1 var(--mono, ui-monospace, monospace); color: var(--muted); margin-left: 6px; white-space: nowrap; }
+.ip-row { cursor: pointer; }
+.ip-row.on, .ip-row:hover { background: var(--hover, rgba(127,127,127,.06)); }
+.ip-detail > td { padding: 0 !important; background: var(--panel2, rgba(127,127,127,.04)); }
+.ip-leases { margin: 0; }
+.ip-leases th, .ip-leases td { font-size: 12.5px; }
+.vlan-tag { display: inline-block; min-width: 44px; text-align: center; padding: 2px 6px; border-radius: 5px; font: 600 12px/1.4 var(--mono, ui-monospace, monospace); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.pill.ip-dynamic { color: var(--accent); }
+.pill.ip-reserved { color: var(--l0); }
+.pill.ip-static { color: var(--muted); }
+.ip-ok { white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.ip-conf { padding: 10px 14px 4px; font-size: 12.5px; display: grid; gap: 4px; }
+.ip-drift .tbl td { vertical-align: middle; }
+.ip-note { margin-top: 8px; font-size: 13px; }
+button.xs { padding: 2px 8px; font-size: 12px; }
+.ip-toast { position: fixed; right: 18px; bottom: 18px; z-index: 99; max-width: 460px; padding: 10px 14px; border-radius: 8px; background: var(--card, #1b2229); border: 1px solid var(--line, #333); box-shadow: 0 6px 24px rgba(0,0,0,.3); }
+.ip-toast.bad { border-color: var(--l3); }

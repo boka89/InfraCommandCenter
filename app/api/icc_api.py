@@ -20,8 +20,9 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 import icc_docs
+import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.2.1-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.3.0-alpha")
 E = os.environ.get
 
 
@@ -105,7 +106,8 @@ def log(*a):
 
 # per-file overrides (repo-relative paths) for repositories that keep these files elsewhere
 FILE_OVERRIDES = {"icc.yaml": E("ICC_INSTANCE_FILE", ""), "inventory.yaml": E("ICC_INVENTORY_FILE", ""), "structure.yaml": E("ICC_STRUCTURE_FILE", ""),
-                  "planner.md": E("ICC_PLANNER_FILE", ""), "changelog.md": E("ICC_CHANGELOG_FILE", "")}
+                  "planner.md": E("ICC_PLANNER_FILE", ""), "changelog.md": E("ICC_CHANGELOG_FILE", ""),
+                  "networks.yaml": E("ICC_NETWORKS_FILE", "")}
 SETTINGS_DIR = E("ICC_SETTINGS_DIR", "").strip("/")
 ICONS_DIR = E("ICC_ICONS_DIR", "").strip("/")   # extra service icons in the config repo (default: <config path>/icons)
 ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ico": "image/x-icon"}
@@ -697,10 +699,25 @@ def edit_todo(sess, op, body):
 
 
 # ------------------------------------------------------------------ config files + history (read-only in the UI)
+def changelog_add(sess, text):
+    """add a high-level line at the top of the changelog (same format as the agent writes)"""
+    f = fp("changelog.md")
+    try:
+        cur = open(f, encoding="utf-8").read()
+    except FileNotFoundError:
+        cur = "# Changelog\n\n"
+    line = f"- **{sess['n']}** — `{time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime())}` — {clean(text, 900)}\n"
+    k = cur.find("\n- **")
+    cur = cur[:k + 1] + line + cur[k + 1:] if k >= 0 else cur.rstrip("\n") + "\n\n" + line
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    open(f, "w", encoding="utf-8").write(cur)
+
+
 def config_files():
     base = [("Instance settings", rp("icc.yaml"), "Name, links, AI house rules, Kubernetes/capacity hints"),
             ("Site structure", rp("structure.yaml"), "Regions, sites, buildings, floors"),
             ("Inventory", rp("inventory.yaml"), "Hosts, VMs, devices, services, probes, Grafana links"),
+            ("Networks (IPAM)", rp("networks.yaml"), "VLANs, subnets, DHCP scopes, reservations, UniFi controllers"),
             ("Planner", rp("planner.md"), "Tasks (editable in the Planner)"),
             ("Changelog", rp("changelog.md"), "Infrastructure changes, newest first"),
             ("Docs", DOCS_DIR or rp("docs"), "Documentation pages (Markdown, shown on the Docs page)"),
@@ -1320,6 +1337,15 @@ class H(BaseHTTPRequestHandler):
                     repo_sync()
                     st = load_yaml("structure.yaml")
                 return self.send(200, {"structure": st, "path": rp("structure.yaml")})
+            if p == "/papi/ipam":
+                with git_lock:
+                    repo_sync()
+                    plan, nodes = load_yaml("networks.yaml"), inventory().get("nodes", [])
+                if qs.get("fresh"):
+                    icc_ipam.invalidate()
+                v = icc_ipam.build(plan, nodes)
+                v.update(path=rp("networks.yaml"), url=web_url(rp("networks.yaml")), configured=bool(plan.get("networks") or plan.get("controllers")))
+                return self.send(200, v)
             if p == "/papi/config":
                 with git_lock:
                     repo_sync()
@@ -1551,6 +1577,38 @@ class H(BaseHTTPRequestHandler):
             b = self.body()
             if p == "/papi/todo":
                 return self.send(200, {"tasks": edit_todo(s, "create", b)})
+            if p == "/papi/ipam/apply":  # Git -> UniFi (selected drift items)
+                ids = [str(x) for x in (b.get("ids") or [])][:200]
+                if not ids or b.get("confirm") is not True:
+                    return self.send(400, {"error": "Select changes and confirm."})
+                with git_lock:
+                    repo_sync()
+                    plan = load_yaml("networks.yaml")
+                try:
+                    res = icc_ipam.apply(plan, ids)
+                except ValueError as ex:
+                    return self.send(409, {"error": str(ex)})
+                done = [r["msg"] for r in res if r["ok"]]
+                log("ipam apply", s["u"], json.dumps(res)[:800])
+                if done:
+                    with git_lock:
+                        repo_sync()
+                        changelog_add(s, "Network pushed to UniFi from the Git plan: " + "; ".join(done))
+                        commit_push(s, f"Network: pushed {len(done)} change(s) to UniFi (by {s['u']} via ICC)", [rp("changelog.md")])
+                return self.send(200, {"results": res})
+            if p == "/papi/ipam/adopt":  # UniFi -> Git
+                nets = b.get("networks")
+                with git_lock:
+                    repo_sync()
+                    plan = load_yaml("networks.yaml")
+                    new = icc_ipam.adopt(plan, None if nets is None else [str(x) for x in nets], bool(b.get("unplanned")))
+                    os.makedirs(os.path.dirname(fp("networks.yaml")), exist_ok=True)
+                    head = "# ICC networks (IPAM) — VLANs, subnets, DHCP scopes, reservations. Docs: docs/configuration.md#networks\n"
+                    with open(fp("networks.yaml"), "w", encoding="utf-8") as f:
+                        f.write(head + yaml.safe_dump(new, sort_keys=False, allow_unicode=True, width=200))
+                    what = "all networks" if nets is None else ", ".join(nets) or "unplanned networks"
+                    ok = commit_push(s, f"networks: adopted live UniFi values for {what} (by {s['u']} via ICC)", [rp("networks.yaml")])
+                return self.send(200 if ok else 409, {"ok": ok} if ok else {"error": "Git push failed, try again."})
             if p == "/papi/prefs":
                 return self.send(200, {"prefs": save_prefs(s, b)})
             m = re.fullmatch(r"/papi/todo/(\d+)(/execute)?", p)

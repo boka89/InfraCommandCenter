@@ -1,0 +1,48 @@
+# =============================================================================
+# Networks (IPAM): VLANs, subnets, DHCP scopes and reservations — the plan in Git.
+# ICC reads the live state from the UniFi controllers (networks, clients, fixed IPs) and shows
+# differences as drift on Design › Networks. Drift can be pushed to UniFi (controllers with
+# write: true) or adopted into this file. Nothing is ever deleted on a controller.
+#
+# Controller credentials come from environment variables whose names start with ICC_UNIFI_
+# (apiKeyEnv for UniFi OS API keys, or userEnv/passEnv for a local controller user).
+# =============================================================================
+controllers:
+  - id: hq
+    site: hq
+    type: unifi-os              # unifi-os (UDM, UCG, Cloud Key) | unifi-network (self-hosted Network app on :8443)
+    url: https://10.10.0.1
+    unifiSite: default
+    apiKeyEnv: ICC_UNIFI_HQ_API_KEY
+    write: false                # true = allow "Push to UniFi"
+
+networks:
+  - id: hq-mgmt
+    controller: hq
+    name: Default
+    vlan: 0                     # untagged
+    subnet: 10.10.0.0/24
+    gateway: 10.10.0.1
+    purpose: corporate
+    desc: Management
+    dhcp: {enabled: true, start: 10.10.0.100, stop: 10.10.0.250, domain: example.com}
+    reservations:
+      - {ip: 10.10.0.10, mac: "02:00:00:00:00:10", name: NAS01}
+  - id: hq-servers
+    controller: hq
+    name: VL20-Servers
+    vlan: 20
+    subnet: 10.10.20.0/24
+    gateway: 10.10.20.1
+    purpose: corporate
+    desc: Servers
+    dhcp: {enabled: true, start: 10.10.20.200, stop: 10.10.20.250}
+  - id: hq-guests
+    controller: hq
+    name: VL90-Guests
+    vlan: 90
+    subnet: 10.10.90.0/24
+    gateway: 10.10.90.1
+    purpose: guest
+    desc: Guest Wi-Fi
+    dhcp: {enabled: true, start: 10.10.90.20, stop: 10.10.90.254}
