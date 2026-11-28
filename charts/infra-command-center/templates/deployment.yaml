@@ -26,6 +26,7 @@ spec:
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch  # no recursive chmod on every mount (keeps the SSH key at 0600)
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: icc

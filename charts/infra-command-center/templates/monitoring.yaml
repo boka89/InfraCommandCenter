@@ -77,7 +77,7 @@ spec:
       {{- if $mon.victoriametrics.kubernetes.enabled }}
       serviceAccountName: {{ $full }}-vm
       {{- end }}
-      securityContext: {runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534}
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534, fsGroupChangePolicy: OnRootMismatch}
       containers:
         - name: vm
           image: {{ $mon.victoriametrics.image }}

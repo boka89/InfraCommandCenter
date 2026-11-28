@@ -79,7 +79,7 @@ spec:
         checksum/config: {{ toJson $g | sha256sum }}
     spec:
       enableServiceLinks: false
-      securityContext: {runAsUser: 472, runAsGroup: 472, fsGroup: 472}
+      securityContext: {runAsUser: 472, runAsGroup: 472, fsGroup: 472, fsGroupChangePolicy: OnRootMismatch}
       initContainers:
         - name: dashboards
           image: curlimages/curl:8.23.0

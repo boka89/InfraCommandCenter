@@ -21,7 +21,7 @@ import yaml
 
 import icc_docs
 
-VERSION = os.environ.get("ICC_VERSION", "0.2.0-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.2.1-alpha")
 E = os.environ.get
 
 
@@ -402,7 +402,18 @@ def oidc_finish(handler, code, st):
 
 
 # ------------------------------------------------------------------ Git
+def _key_perms():
+    """ssh refuses a group/world-readable key. A volume remount with fsGroup can re-apply 0660, so fix it on every use."""
+    try:
+        if os.stat(KEY_FILE).st_mode & 0o077:
+            os.chmod(KEY_FILE, 0o600)
+            log("git key permissions reset to 0600")
+    except FileNotFoundError:
+        pass
+
+
 def _git(*args, check=True, cwd=None):
+    _key_perms()
     ssh = f"ssh -i {KEY_FILE} -o IdentitiesOnly=yes -o UserKnownHostsFile={KNOWN_HOSTS} -o StrictHostKeyChecking=" \
           + ("yes" if os.path.exists(KNOWN_HOSTS) and os.path.getsize(KNOWN_HOSTS) else "accept-new")
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", **({"GIT_SSH_COMMAND": ssh} if os.path.exists(KEY_FILE) else {}))

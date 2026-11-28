@@ -2,6 +2,12 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.2.1-alpha] — 2026-11-28
+
+### Fixed
+- Git sync stopped (empty pages, HTTP 500 on inventory/planner) when a volume remount re-applied group permissions to the SSH key (`bad permissions`). The key is now reset to 0600 before every Git operation.
+- All pods (ICC, Grafana, VictoriaMetrics) use `fsGroupChangePolicy: OnRootMismatch`, so Kubernetes no longer walks and chmods every file on each mount. Faster starts, and a single unreadable file can no longer block a mount.
+
 ## [0.2.0-alpha] — 2026-11-25
 
 ### Changed
