@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.4.0-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.4.1-alpha")
 E = os.environ.get
 
 
@@ -1338,92 +1338,151 @@ def run_job(jid):
     stream_job(j)
 
 
+RUN_POLL_S = 5
+RUN_LOST_S = int(os.environ.get("ICC_HERMES_LOST_S") or 1800)  # agent unreachable this long -> give the run up
+
+
 def stream_job(j, last_id=None):
-    """follow the run's event stream until it is terminal, then finish the job (resumable via Last-Event-ID)"""
+    """follow a run until it is terminal, then finish the job.
+    Live steps come from the SSE stream (resumable via Last-Event-ID). The run's status
+    (GET /v1/runs/{id}) decides whether it is still going: a run is only given up when the
+    agent no longer knows it or stays unreachable for RUN_LOST_S, never after a fixed number of
+    stream errors. Hermes drops the event buffer of a run nobody followed for 5 min (stream
+    404) while the run goes on, e.g. after ICC was restarted by a node drain: then ICC keeps
+    polling the status and takes the final answer from it."""
     jid, status = j["id"], None
-    for attempt in range(30):  # reconnect the SSE stream until the run is terminal
-        try:
-            h = {"Authorization": f"Bearer {HERMES_KEY}", "Accept": "text/event-stream"}
-            if last_id is not None:
-                h["Last-Event-ID"] = str(last_id)
-            req = urllib.request.Request(f"{HERMES}/v1/runs/{j['run_id']}/events", headers=h)
-            with urllib.request.urlopen(req, timeout=600) as resp:
-                data = []
-                for raw in resp:
-                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    if line.startswith("id:"):
-                        last_id = j["eid"] = line[3:].strip()
-                    elif line.startswith("data:"):
-                        data.append(line[5:].lstrip())
-                    elif line == "" and data:
-                        try:
-                            ev = json.loads("\n".join(data))
-                        except ValueError:
-                            ev = None
-                        data = []
-                        if not isinstance(ev, dict):
-                            continue
-                        name = ev.get("event", "")
-                        if name == "message.delta":
-                            j["output"] += ev.get("delta", "")
-                        elif name == "tool.started":
-                            j.setdefault("steps", []).append({"tool": str(ev.get("tool") or "")[:60], "preview": str(ev.get("preview") or "")[:240], "t": time.time(),
-                                                              **({"cid": str(ev["tool_call_id"])[:80]} if ev.get("tool_call_id") else {})})
-                            j.pop("thinking", None)
-                        elif name in ("tool.completed", "tool.failed") and j.get("steps"):
-                            cid = ev.get("tool_call_id")
-                            st_ = next((x for x in reversed(j["steps"]) if "ok" not in x and ((cid and x.get("cid") == cid) or (not cid and x["tool"] == ev.get("tool")))), None)
-                            if st_:
-                                st_["ok"] = name != "tool.failed" and str(ev.get("error")).lower() not in ("true", "1")
-                                st_["dur"] = ev.get("duration")
-                                if ev.get("preview"):
-                                    st_["out"] = str(ev["preview"])[:300]
-                            if ev.get("tool") in TODO_TOOLS:
-                                td = parse_todos(ev.get("preview") or "")
-                                if td:
-                                    j["todos"] = td
-                        elif name == "reasoning.available" and ev.get("text"):
-                            j["thinking"] = str(ev["text"])[-400:]
-                        elif name in ("subagent.start", "subagent.complete"):
-                            if name == "subagent.start":
-                                j.setdefault("steps", []).append({"tool": "subagent", "preview": str(ev.get("preview") or ev.get("goal") or "")[:240], "t": time.time()})
-                            else:
-                                st_ = next((x for x in reversed(j.get("steps") or []) if x["tool"] == "subagent" and "ok" not in x), None)
-                                if st_:
-                                    st_["ok"], st_["dur"] = True, round(time.time() - st_["t"], 1)
-                        if name == "approval.request" and AUTO_APPROVE:  # AI-first: runs started from ICC have full access
-                            ch = ev.get("choices") or ["once"]
-                            choice = "session" if "session" in ch else "once"
-                            try:
-                                hermes("POST", f"/v1/runs/{j['run_id']}/approval", {"choice": choice, **({"request_id": ev["request_id"]} if ev.get("request_id") else {})})
-                                ev = dict(ev, auto_approved=choice)
-                            except Exception as ex:
-                                log("approve failed", ex)
-                        _push_event(j, {k: v for k, v in ev.items() if k in ("event", "delta", "tool", "preview", "duration", "error", "text", "command", "description", "auto_approved", "output", "timestamp", "seq", "tool_call_id")})
-                        chat_progress(j, force=name not in ("message.delta", "reasoning.available"))
-                        if name.startswith("run.") and name[4:] in TERMINAL:
-                            status = name[4:]
-                            if ev.get("output"):
-                                j["output"] = ev["output"]
-                            if ev.get("error"):
-                                j["error"] = str(ev["error"])
-                            break
+    live, lost_since, unknown = True, None, 0
+    while not status:
+        if live:
+            try:
+                status = _follow_events(j, last_id)
+                last_id = j.get("eid", last_id)
+            except urllib.error.HTTPError as ex:
+                log("stream", jid, ex)
+                if ex.code == 404:  # event buffer gone; the run may still be working
+                    live = False
+                    j.setdefault("steps", []).append({"tool": "icc", "t": time.time(), "preview":
+                                                      "Live steps are no longer available (ICC was restarted); following the run's status until it finishes"})
+                    chat_progress(j, force=True)
+                else:
+                    time.sleep(3)
+            except Exception as ex:  # noqa: BLE001 — dropped connection: reconnect after the status check
+                log("stream", jid, ex)
+                time.sleep(3)
             if status:
                 break
-        except Exception as ex:
-            log("stream", jid, ex)
-            time.sleep(3)
         try:
-            st = hermes("GET", f"/v1/runs/{j['run_id']}")
-            if not j.get("output") and st.get("output"):
-                j["output"] = st["output"]
+            st = hermes("GET", f"/v1/runs/{j['run_id']}", timeout=15) or {}
+            lost_since, unknown = None, 0
             if st.get("status") in TERMINAL:
                 status = st["status"]
-                j["output"] = st.get("output") or j["output"]
+                j["output"] = st.get("output") or j.get("output") or ""
                 j["error"] = str(st.get("error") or "")
                 break
-        except Exception:
-            pass
+            if not live and AUTO_APPROVE and st.get("status") == "waiting_for_approval" and st.get("approval"):
+                a, ch = st["approval"], st["approval"].get("choices") or ["once"]
+                try:
+                    hermes("POST", f"/v1/runs/{j['run_id']}/approval", {"choice": "session" if "session" in ch else "once",
+                                                                         **({"request_id": a["request_id"]} if a.get("request_id") else {})})
+                except Exception as ex:  # noqa: BLE001
+                    log("approve failed", ex)
+        except urllib.error.HTTPError as ex:
+            if ex.code == 404:
+                unknown += 1
+                if unknown >= 3:
+                    status = "interrupted"
+                    j["error"] = "The AI agent no longer knows this run (was it restarted?). Check what it finished before repeating the request."
+                    break
+            else:
+                lost_since = lost_since or time.time()
+        except Exception:  # noqa: BLE001 — agent not reachable right now
+            lost_since = lost_since or time.time()
+        if lost_since and time.time() - lost_since > RUN_LOST_S:
+            status = "failed"
+            j["error"] = f"The AI agent was unreachable for {RUN_LOST_S // 60} min; the run's outcome is unknown."
+            break
+        if not live or lost_since or unknown:
+            time.sleep(RUN_POLL_S)
+        else:
+            time.sleep(1)  # stream ended without a terminal event: reconnect
+    for x in j.get("steps") or []:
+        if x.get("tool") == "icc" and "ok" not in x:
+            x["ok"] = True
+    _finish_job(j, status)
+
+
+def _follow_events(j, last_id):
+    """read the run's SSE stream until it closes; returns the terminal status or None"""
+    jid, status = j["id"], None
+    h = {"Authorization": f"Bearer {HERMES_KEY}", "Accept": "text/event-stream"}
+    if last_id is not None:
+        h["Last-Event-ID"] = str(last_id)
+    req = urllib.request.Request(f"{HERMES}/v1/runs/{j['run_id']}/events", headers=h)
+    with urllib.request.urlopen(req, timeout=600) as resp:
+        data = []
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            if line.startswith("id:"):
+                last_id = j["eid"] = line[3:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].lstrip())
+            elif line == "" and data:
+                try:
+                    ev = json.loads("\n".join(data))
+                except ValueError:
+                    ev = None
+                data = []
+                if not isinstance(ev, dict):
+                    continue
+                name = ev.get("event", "")
+                if name == "message.delta":
+                    j["output"] += ev.get("delta", "")
+                elif name == "tool.started":
+                    j.setdefault("steps", []).append({"tool": str(ev.get("tool") or "")[:60], "preview": str(ev.get("preview") or "")[:240], "t": time.time(),
+                                                      **({"cid": str(ev["tool_call_id"])[:80]} if ev.get("tool_call_id") else {})})
+                    j.pop("thinking", None)
+                elif name in ("tool.completed", "tool.failed") and j.get("steps"):
+                    cid = ev.get("tool_call_id")
+                    st_ = next((x for x in reversed(j["steps"]) if "ok" not in x and ((cid and x.get("cid") == cid) or (not cid and x["tool"] == ev.get("tool")))), None)
+                    if st_:
+                        st_["ok"] = name != "tool.failed" and str(ev.get("error")).lower() not in ("true", "1")
+                        st_["dur"] = ev.get("duration")
+                        if ev.get("preview"):
+                            st_["out"] = str(ev["preview"])[:300]
+                    if ev.get("tool") in TODO_TOOLS:
+                        td = parse_todos(ev.get("preview") or "")
+                        if td:
+                            j["todos"] = td
+                elif name == "reasoning.available" and ev.get("text"):
+                    j["thinking"] = str(ev["text"])[-400:]
+                elif name in ("subagent.start", "subagent.complete"):
+                    if name == "subagent.start":
+                        j.setdefault("steps", []).append({"tool": "subagent", "preview": str(ev.get("preview") or ev.get("goal") or "")[:240], "t": time.time()})
+                    else:
+                        st_ = next((x for x in reversed(j.get("steps") or []) if x["tool"] == "subagent" and "ok" not in x), None)
+                        if st_:
+                            st_["ok"], st_["dur"] = True, round(time.time() - st_["t"], 1)
+                if name == "approval.request" and AUTO_APPROVE:  # AI-first: runs started from ICC have full access
+                    ch = ev.get("choices") or ["once"]
+                    choice = "session" if "session" in ch else "once"
+                    try:
+                        hermes("POST", f"/v1/runs/{j['run_id']}/approval", {"choice": choice, **({"request_id": ev["request_id"]} if ev.get("request_id") else {})})
+                        ev = dict(ev, auto_approved=choice)
+                    except Exception as ex:
+                        log("approve failed", ex)
+                _push_event(j, {k: v for k, v in ev.items() if k in ("event", "delta", "tool", "preview", "duration", "error", "text", "command", "description", "auto_approved", "output", "timestamp", "seq", "tool_call_id")})
+                chat_progress(j, force=name not in ("message.delta", "reasoning.available"))
+                if name.startswith("run.") and name[4:] in TERMINAL:
+                    status = name[4:]
+                    if ev.get("output"):
+                        j["output"] = ev["output"]
+                    if ev.get("error"):
+                        j["error"] = str(ev["error"])
+                    break
+    return status
+
+
+def _finish_job(j, status):
     j["status"], j["finished"] = status or "failed", time.time()
     chat_finished(j)
     _push_event(j, {"event": "job.finished", "status": j["status"]})

@@ -44,6 +44,7 @@ See [auth.md](auth.md): `ICC_AUTH_PROVIDERS`, `ICC_ADMIN_*`, `ICC_USERS_FILE`, `
 |---|---|
 | `ICC_HERMES_URL`, `ICC_HERMES_API_KEY` | Hermes Agent API server and its `API_SERVER_KEY` |
 | `ICC_HERMES_AUTO_APPROVE` | `true` (default): approval prompts of ICC-started runs are answered automatically |
+| `ICC_HERMES_LOST_S` | `1800` (default): how long the agent may be unreachable before ICC gives a running run up as failed |
 | `ICC_NOTIFY_URL`, `ICC_NOTIFY_SECRET` | Optional Hermes webhook route (HMAC) for "task started / finished" notices to chat platforms |
 | `ICC_METRICS_URL` | Prometheus-compatible query API (VictoriaMetrics, Prometheus, Mimir, Thanos) |
 | `ICC_METRICS_AUTH_HEADER` | Optional `Authorization` header value for the metrics backend |

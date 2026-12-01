@@ -2,6 +2,14 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.1-alpha] — 2026-12-01
+
+### Fixed
+- **AI runs no longer show as failed after ICC restarts mid-run** (e.g. its pod moved during a node drain). Hermes drops a run's live event buffer when nobody follows it for 5 minutes, while the run itself goes on; ICC used to give up after 30 stream errors and marked the run failed. ICC now keeps following the run's status (`GET /v1/runs/{id}`) until it ends and takes the final answer from there; the step timeline notes that live steps were lost. A run is only given up when the agent no longer knows it (`interrupted`) or stays unreachable for `ICC_HERMES_LOST_S` seconds (default 1800, then `failed`).
+
+### Added
+- `tests/run_follow_test.py` (in CI): stream gone while the run continues, unknown run, normal stream, unreachable agent.
+
 ## [0.4.0-alpha] — 2026-12-01
 
 ### Changed
