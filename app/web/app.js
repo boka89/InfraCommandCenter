@@ -779,6 +779,7 @@ function render(keepFocus = false) {
   const al = alerts();
   { const lv = levelOf(al), inc = incidents(al).length;
     $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="Overview › Alarms">${lv ? lvlChip(lv, "") : dot("up")}<span>${inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
+  const ver = $("#icc-ver"); if (ver && ICC().version) ver.textContent = `InfraCommandCenter v${ICC().version}`;
   $("#updated").textContent = S.updated ? `Updated ${fmtTime(S.updated)}${S.m.failed ? ` · ${S.m.failed} queries failed` : ""}` : "";
   if (r.name === "docs" && window.ICCDocs) window.ICCDocs.afterRender();
 }
