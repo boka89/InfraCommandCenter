@@ -8,7 +8,7 @@
 S.act = null; S.actErr = null; S.actAt = 0;
 Object.assign(S.f, { aWho: "all", aType: "all", aVia: "all", aPer: "30", aLim: "150" });
 async function loadAct() {
-  try { S.act = await papi("GET", "/activity"); S.actErr = null; } catch (e) { S.actErr = e.message; }
+  try { [S.act] = await Promise.all([papi("GET", "/activity"), loadAvatars()]); S.actErr = null; } catch (e) { S.actErr = e.message; }
   S.actAt = Date.now(); // also on failure: the re-render after a failed load must not start another load (request loop)
 }
 const VIA = { portal: "ICC", hermes: "Via Hermes", agent: "Hermes (own)", git: "Direct Git" };
@@ -85,7 +85,7 @@ window.activityPage = () => {
       <button class="ghost sm" id="act-refresh" title="Reload">${icon("refresh")}Refresh</button></div>
     <div class="grid act-grid">
       <div class="card pad0 scroll"><table class="tbl act-people"><thead><tr><th>Person</th><th class="num">Changes</th><th class="num">Hermes runs</th><th class="num">Sign-ins</th><th>Last active</th></tr></thead><tbody>
-        ${people.map((p) => `<tr data-f="aWho" data-v="${esc(f.aWho === p.key ? "all" : p.key)}" class="${f.aWho === p.key ? "on" : ""}"><td><b>${esc(p.name || p.key)}</b><div class="sub">${p.login ? `<span class="mono">${esc(p.login)}</span>` : "no ICC login"}${p.via.size ? ` · ${[...p.via].map((v) => esc(VIA[v])).join(", ")}` : ""}</div></td>
+        ${people.map((p) => `<tr data-f="aWho" data-v="${esc(f.aWho === p.key ? "all" : p.key)}" class="${f.aWho === p.key ? "on" : ""}"><td><div class="act-who">${avatarHtml(p.login || "", p.name || p.key, p.login && (S.avatars || {})[p.login], "sm")}<div><b>${esc(p.name || p.key)}</b><div class="sub">${p.login ? `<span class="mono">${esc(p.login)}</span>` : "no ICC login"}${p.via.size ? ` · ${[...p.via].map((v) => esc(VIA[v])).join(", ")}` : ""}</div></div></div></td>
           <td class="num">${p.change || "—"}</td><td class="num">${p.run || "—"}</td><td class="num">${p.signin || "—"}${p.failed ? ` <span class="pill warn" title="failed sign-ins">${p.failed} failed</span>` : ""}</td><td>${p.last ? esc(fmtDT(p.last)) : "—"}</td></tr>`).join("") || '<tr><td colspan="5" class="faint">No activity in this period.</td></tr>'}
       </tbody></table>
       <p class="faint act-note">${authSince ? `Sign-ins recorded since ${esc(authSince)}.` : "Sign-ins are recorded from now on."} AI runs: runs started from ICC only. Click a person to filter.</p></div>

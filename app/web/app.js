@@ -141,7 +141,7 @@ function siteRx() {
 const sitesOf = (text) => Object.entries(siteRx()).filter(([, rx]) => rx.test(text)).map(([id]) => id);
 const scopeNote = () => (S.scope.k === "all" ? "" : ` <span class="scope-chip">${icon("pin")}${esc(scopeLabel())}</span>`);
 const siteColor = (id) => ((S.invAll || S.inv).sites.find((s) => s.id === id) || {}).color || "#64748b";
-const sitePill = (id) => `<span class="pill site" style="--sc:${esc(siteColor(id))}">${esc(siteName(id))}</span>`;
+const sitePill = (id) => !id ? "" : `<span class="pill site" style="--sc:${esc(siteColor(id))}">${esc(siteName(id))}</span>`;
 const barCls = (v) => (v >= 0.9 ? "b" : v >= 0.75 ? "w" : "");
 const bar = (v) => `<span class="bar ${barCls(v)}"><i style="width:${Math.min(100, Math.max(0, (v || 0) * 100)).toFixed(0)}%"></i></span>`;
 const typeName = (t) => ((S.inv.types || {})[t] || {}).name || t;
@@ -206,9 +206,16 @@ const QUERIES = {
 async function loadMetrics() {
   const keys = Object.keys(QUERIES);
   const res = await Promise.allSettled(keys.map((k) => promq(QUERIES[k])));
-  const m = {};
-  res.forEach((r, i) => { m[keys[i]] = r.status === "fulfilled" ? r.value.map((x) => ({ metric: x.metric, v: parseFloat(x.value[1]) })) : []; });
-  m.failed = res.filter((r) => r.status === "rejected").length;
+  const m = {}, prev = S.m || {}, now = Date.now();
+  m.failedKeys = []; m.at = { ...(prev.at || {}) };
+  // a failed query (VictoriaMetrics restarting, a proxy blip) keeps its last good result for 5 minutes instead of
+  // turning every node it covers into an alarm; after that it counts as "no data"
+  res.forEach((r, i) => {
+    const k = keys[i];
+    if (r.status === "fulfilled") { m[k] = r.value.map((x) => ({ metric: x.metric, v: parseFloat(x.value[1]) })); m.at[k] = now; }
+    else { m.failedKeys.push(k); m[k] = prev[k] && now - (prev.at || {})[k] < 300000 ? prev[k] : []; }
+  });
+  m.failed = m.failedKeys.length;
   S.m = m; S.updated = new Date();
 }
 const mv = (key, pred) => { const x = (S.m[key] || []).find((r) => pred(r.metric)); return x ? x.v : null; };
@@ -264,7 +271,7 @@ function nodeStatus(n) {
   const set = (v) => { const rank = { unknown: 0, stopped: 1, up: 2, warn: 3, down: 4 }; if (rank[v] > rank[s]) s = v; };
   if (n.pve) {
     const u = byId("pveUp", n.pve);
-    if (u === null) { why.push("not seen in Proxmox"); set("warn"); }
+    if (u === null) { if ((S.m.pveUp || []).length) { why.push("not seen in Proxmox"); set("warn"); } } // no pve data at all = one monitoring notice, not an alarm per node
     else if (u === 1) { set("up"); if (n.expect === "stopped") { why.push("running (expected stopped)"); } }
     else if (n.expect === "stopped") set("stopped");
     else { set("down"); why.push("Proxmox: not running"); }
@@ -324,6 +331,10 @@ function alerts() {
   }
   for (const v of S.m.lh || []) if (v.v >= 2) out.push({ s: v.v === 3 ? "down" : "warn", rank: v.v === 3 ? 2 : 1, name: `Longhorn ${v.metric.pvc || v.metric.volume}`, site: v.metric.site || k8sSite(), why: v.v === 3 ? "faulted" : "degraded (redundancy lost)" });
   for (const p of S.m.podsBad || []) out.push({ s: "warn", rank: 1, name: `Pod ${p.metric.namespace}/${p.metric.pod}`, site: p.metric.site || k8sSite(), why: "not running" });
+  if (!(S.m.pveUp || []).length && S.inv.nodes.some((n) => n.pve)) {
+    const failed = (S.m.failedKeys || []).includes("pveUp");
+    out.push({ s: "warn", rank: failed ? 0 : 1, name: "Proxmox metrics", site: S.site === "all" ? "" : S.site, why: failed ? "metrics query failed (VictoriaMetrics not answering); Proxmox node states unknown" : "no data from the Proxmox exporter (pve_up); Proxmox node states unknown" });
+  }
   for (const g of drift().unknown) out.push({ s: "warn", rank: 1, name: g.name, site: g.site, why: `Proxmox ${g.id} not in inventory` });
   // a whole group down (all Proxmox nodes, all Kubernetes nodes, every node of one type at a site) is a P1 outage
   const groups = {};

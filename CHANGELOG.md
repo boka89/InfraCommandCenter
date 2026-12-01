@@ -2,6 +2,15 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.3.4-alpha] — 2026-12-01
+
+### Added
+- **Profile pictures.** Click your picture (or "Add a picture") in Settings to upload one. The browser crops the centre square and scales it to 256 px, and ICC stores it in Git next to your settings (`settings/users/<login>.jpg`). "Remove" deletes it. Pictures show in the sidebar, in Settings and next to people in Changelog › Admin activity. API: `GET /papi/avatar/<login>`, `GET /papi/avatars`, `POST /papi/avatar {image: dataURL}` (empty = remove).
+
+### Fixed
+- False alarm storm: when the Proxmox metrics were missing for a moment (a failed VictoriaMetrics query or an exporter scrape gap), every Proxmox node became a "not seen in Proxmox" alarm, e.g. 13 incidents instead of 1. Missing Proxmox data is now a single "Proxmox metrics" notice. A failed metrics query keeps its last good result for 5 minutes, so short blips no longer change the alarm count.
+- Alarms without a site no longer show an empty site pill.
+
 ## [0.3.3-alpha] — 2026-12-01
 
 ### Fixed

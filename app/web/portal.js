@@ -60,6 +60,42 @@ loadDocs = async function () { // eslint-disable-line no-global-assign
   if (!(await loadTodoApi()) && !S.todo) S.todo = keep;
 };
 
+/* ---------- profile pictures (Git: settings/users/<login>.jpg) ---------- */
+const initial = (name) => esc((name || "?").replace(/^Admin-/i, "").trim().slice(0, 1).toUpperCase());
+function avatarHtml(login, name, ver, cls = "") {
+  return ver ? `<span class="avatar ${cls} pic"><img src="/papi/avatar/${encodeURIComponent(login)}?v=${encodeURIComponent(ver)}" alt=""></span>` : `<span class="avatar ${cls}">${initial(name)}</span>`;
+}
+/* crop the centre square, scale to 256 px, JPEG */
+function squareJpeg(file) {
+  return new Promise((ok, bad) => {
+    if (!/^image\/(jpeg|png|webp|gif|bmp)$/.test(file.type)) return bad(new Error("Choose a JPEG, PNG, WebP or GIF image."));
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.naturalWidth, img.naturalHeight), c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 256, 256);
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+      URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", 0.86));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error("This file could not be read as an image.")); };
+    img.src = url;
+  });
+}
+async function setAvatar(dataUrl) {
+  const msg = $("#av-msg"); if (msg) msg.textContent = dataUrl ? "Saving to Git…" : "Removing…";
+  try { const r = await papi("POST", "/avatar", { image: dataUrl }); S.me.avatar = r.avatar; S.avatars = null; renderSide(); openSettings(); const m2 = $("#av-msg"); if (m2) m2.textContent = dataUrl ? "Picture saved to Git." : "Picture removed."; }
+  catch (e) { const m2 = $("#av-msg"); if (m2) { m2.textContent = `Not saved: ${e.message}`; m2.classList.add("bad-text"); } }
+}
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "av-file" || !e.target.files[0]) return;
+  try { await setAvatar(await squareJpeg(e.target.files[0])); } catch (err) { const m = $("#av-msg"); if (m) { m.textContent = err.message; m.classList.add("bad-text"); } }
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-av-pick]")) { e.preventDefault(); $("#av-file")?.click(); }
+  else if (e.target.closest("#av-remove")) { e.preventDefault(); if (confirm("Remove your profile picture?")) setAvatar(""); }
+});
+async function loadAvatars() { if (S.avatars) return S.avatars; try { S.avatars = (await papi("GET", "/avatars")).avatars || {}; } catch (_) { S.avatars = {}; } return S.avatars; }
+
 /* ---------- session ---------- */
 async function loadMe() { try { const m = await papi("GET", "/me"); S.me = m.user ? m : null; } catch (_) { S.me = null; } renderSide(); }
 /* personal settings live in Git (settings/users/<login>.yaml); localStorage is only a cache */
@@ -82,7 +118,9 @@ function openSettings() {
   const zones = [...new Set(["UTC", S_TZ, ...(Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [])])];
   const theme = document.documentElement.dataset.theme;
   $("#drawer").innerHTML = `<button class="x" aria-label="Close">×</button>
-    <div class="row" style="gap:12px;margin-bottom:14px"><div class="avatar">${esc((S.me?.name || "?").replace(/^Admin-/i, "").slice(0, 1).toUpperCase())}</div><div><h1 style="margin:0">${esc(S.me?.name || "")}</h1><div class="muted mono">${esc(S.me?.user || "")} · ${esc({ local: "local account", ldap: "directory account", oidc: "single sign-on" }[S.me?.via] || "")}</div></div></div>
+    <div class="row" style="gap:12px;margin-bottom:14px"><button class="av-edit" data-av-pick title="Change profile picture">${avatarHtml(S.me?.user, S.me?.name, S.me?.avatar, "lg")}<span class="av-cam">${icon("edit")}</span></button><div><h1 style="margin:0">${esc(S.me?.name || "")}</h1><div class="muted mono">${esc(S.me?.user || "")} · ${esc({ local: "local account", ldap: "directory account", oidc: "single sign-on" }[S.me?.via] || "")}</div>
+      <div class="row av-acts"><button class="ghost sm" data-av-pick>${S.me?.avatar ? "Change picture" : "Add a picture"}</button>${S.me?.avatar ? '<button class="ghost sm" id="av-remove">Remove</button>' : ""}<span class="faint" id="av-msg"></span></div>
+      <input type="file" id="av-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden></div></div>
     <h2>Settings</h2>
     <form class="form" id="settings-form">
       <label>Theme<div class="seg">${[["dark", "Dark"], ["light", "Light"]].map(([v, l]) => `<button type="button" data-theme-set="${v}" class="${theme === v ? "on" : ""}">${l}</button>`).join("")}</div></label>
@@ -113,7 +151,7 @@ function renderSide() {
   }
   const box = $("#hermes-mini"); if (box) box.innerHTML = "";
   const me = $("#me-mini");
-  if (me) me.innerHTML = S.me ? `<button class="ghost user-btn" id="user-btn" title="Settings"><span class="avatar sm">${esc(S.me.name.replace(/^Admin-/i, "").slice(0, 1))}</span><span class="hb-main"><b>${esc(S.me.name)}</b><small>${esc(S.me.user)}</small></span><span class="sp"></span><span class="faint">${icon("gear")}</span></button>` : "";
+  if (me) me.innerHTML = S.me ? `<button class="ghost user-btn" id="user-btn" title="Settings">${avatarHtml(S.me.user, S.me.name, S.me.avatar, "sm")}<span class="hb-main"><b>${esc(S.me.name)}</b><small>${esc(S.me.user)}</small></span><span class="sp"></span><span class="faint">${icon("gear")}</span></button>` : "";
 }
 S.hHealth = null;
 async function loadHermesHealth() { try { S.hHealth = await papi("GET", "/hermes/health"); } catch (e) { S.hHealth = { ok: false, error: e.message }; } }

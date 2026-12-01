@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.3.3-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.3.4-alpha")
 E = os.environ.get
 
 
@@ -823,6 +823,54 @@ def user_file(user, kind):
     return rp(f"settings/{kind}/{user}.yaml")
 
 
+AVATAR_MAX = 200_000
+AVATAR_MAGIC = {b"\xff\xd8\xff": "jpg", b"\x89PNG\r\n\x1a\n": "png", b"RIFF": "webp"}
+
+
+def avatar_path(user):
+    """profile picture of a login: settings/users/<login>.jpg|png|webp in the config repo -> (repo path, ext) or (None, None)"""
+    base = user_file(user, "users")[:-5]
+    for ext in ("jpg", "png", "webp"):
+        if os.path.isfile(os.path.join(REPO_DIR, f"{base}.{ext}")):
+            return f"{base}.{ext}", ext
+    return None, None
+
+
+def avatar_ver(user):
+    p, _ = avatar_path(user)
+    return hashlib.sha1(open(os.path.join(REPO_DIR, p), "rb").read()).hexdigest()[:10] if p else None
+
+
+def save_avatar(sess, data_url):
+    """data URL from the browser (already cropped/scaled to a square) -> commit; '' removes the picture"""
+    base = user_file(sess["u"], "users")[:-5]
+    raw, ext = b"", None
+    if data_url:
+        m = re.fullmatch(r"data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)", str(data_url))
+        if not m:
+            raise ValueError("picture must be a JPEG, PNG or WebP data URL")
+        raw = base64.b64decode(m.group(2))
+        if len(raw) > AVATAR_MAX:
+            raise ValueError("picture too large (max 200 kB after scaling)")
+        ext = next((e for magic, e in AVATAR_MAGIC.items() if raw.startswith(magic)), None)
+        if not ext or (ext == "webp" and raw[8:12] != b"WEBP"):
+            raise ValueError("not a JPEG, PNG or WebP image")
+    with git_lock:
+        repo_sync(force=True)
+        paths = [f"{base}.{e}" for e in ("jpg", "png", "webp")]
+        for p in paths:
+            if os.path.exists(os.path.join(REPO_DIR, p)):
+                os.remove(os.path.join(REPO_DIR, p))
+        if raw:
+            os.makedirs(os.path.dirname(os.path.join(REPO_DIR, base)), exist_ok=True)
+            with open(os.path.join(REPO_DIR, f"{base}.{ext}"), "wb") as f:
+                f.write(raw)
+        tracked = [x for x in _git("ls-files", "--", *paths).split("\n") if x]
+        touched = sorted(set(tracked + ([f"{base}.{ext}"] if raw else [])))
+        ok = commit_push(sess, f"settings: {sess['u']} - {'profile picture' if raw else 'profile picture removed'}", touched) if touched else True
+    return ok
+
+
 def read_prefs(user):
     try:
         return yaml.safe_load(open(os.path.join(REPO_DIR, user_file(user, "users")), encoding="utf-8")) or {}
@@ -1523,10 +1571,38 @@ class H(BaseHTTPRequestHandler):
                 return self.redirect("/", [clear, set_cookie(COOKIE, make_session(login, name, "oidc"), SESSION_TTL)])
             if p == "/papi/me":
                 s = self.sess()
-                return self.send(200, {"user": s["u"], "name": s["n"], "via": s.get("v", ""), "expires": s["e"]} if s else {"user": None})
+                if not s:
+                    return self.send(200, {"user": None})
+                try:
+                    av = avatar_ver(s["u"])
+                except Exception:  # noqa: BLE001 — repo not ready yet
+                    av = None
+                return self.send(200, {"user": s["u"], "name": s["n"], "via": s.get("v", ""), "expires": s["e"], "avatar": av})
             s = self.sess()
             if not s:
                 return self.send(401, {"error": "Sign in first."})
+            if p == "/papi/avatars":  # login -> picture version, for lists of people (Admin activity)
+                d = os.path.dirname(os.path.join(REPO_DIR, user_file("x", "users")))
+                out = {}
+                for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+                    base, ext = os.path.splitext(fn)
+                    if ext in (".jpg", ".png", ".webp") and LOGIN_RE.fullmatch(base):
+                        out[base] = avatar_ver(base)
+                return self.send(200, {"avatars": out})
+            m = re.fullmatch(r"/papi/avatar/([a-z0-9._@-]{1,64})", p)
+            if m:
+                ap, ext = avatar_path(m.group(1))
+                if not ap:
+                    return self.send(404, {"error": "no picture"})
+                data = open(os.path.join(REPO_DIR, ap), "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[ext])
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=86400")  # URLs carry ?v=<hash>
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             m = re.fullmatch(r"/papi/icons/([A-Za-z0-9._-]{1,100})", p)
             if m and os.path.splitext(m.group(1))[1].lower() in ICON_TYPES:  # icons from the config repo (nginx falls back here)
                 f = os.path.join(REPO_DIR, ICONS_DIR or rp("icons"), m.group(1))
@@ -1796,7 +1872,7 @@ class H(BaseHTTPRequestHandler):
                 return
             if p == "/papi/docs/page":
                 return self.docs_save(s, self.body(2_100_000))
-            b = self.body()
+            b = self.body(400_000 if p == "/papi/avatar" else 65536)
             if p == "/papi/todo":
                 return self.send(200, {"tasks": edit_todo(s, "create", b)})
             if p == "/papi/ipam/apply":  # Git -> UniFi (selected drift items)
@@ -1833,6 +1909,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200 if ok else 409, {"ok": ok} if ok else {"error": "Git push failed, try again."})
             if p == "/papi/prefs":
                 return self.send(200, {"prefs": save_prefs(s, b)})
+            if p == "/papi/avatar":
+                ok = save_avatar(s, b.get("image") or "")
+                return self.send(200 if ok else 409, {"ok": True, "avatar": avatar_ver(s["u"])} if ok else {"error": "Git push failed, try again."})
             m = re.fullmatch(r"/papi/todo/(\d+)(/execute)?", p)
             if m and not m.group(2):
                 return self.send(200, {"tasks": edit_todo(s, "update", dict(b, i=int(m.group(1))))})
