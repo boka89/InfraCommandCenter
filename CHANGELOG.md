@@ -2,6 +2,12 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.6-alpha] — 2026-12-01
+
+### Fixed
+- Page loads no longer stall for ~1–2 s: the API listened with Python's default backlog of 5 connections, while a page load fires about 40 requests at once (every metrics query goes through an nginx auth subrequest). Overflowing connections waited for a 1 s TCP retry. The backlog is now 128.
+- The Planner file is parsed once per version (was ~200 ms on every request).
+
 ## [0.4.5-alpha] — 2026-12-01
 
 ### Changed

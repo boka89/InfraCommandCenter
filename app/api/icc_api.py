@@ -12,7 +12,7 @@
 Everything is configured with ICC_* environment variables, see docs/configuration.md.
 No third-party dependencies except PyYAML (+ ldap3 when LDAP is enabled).
 """
-import base64, getpass, hashlib, hmac, json, os, re, secrets, shutil, ssl, subprocess, sys, threading, time, uuid
+import copy, base64, getpass, hashlib, hmac, json, os, re, secrets, shutil, ssl, subprocess, sys, threading, time, uuid
 import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.4.5-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.4.6-alpha")
 E = os.environ.get
 
 
@@ -618,7 +618,24 @@ def parse_line(rest):
     return t
 
 
+_todo_cache = {}
+
+
 def read_todo():
+    """parsed planner.md, cached per file version (parsing reads icc.yaml per task, ~200 ms)"""
+    try:
+        st = os.stat(fp("planner.md")); key = (st.st_mtime_ns, st.st_size)
+    except FileNotFoundError:
+        key = None
+    if key and _todo_cache.get("key") == key:
+        return copy.deepcopy(_todo_cache["v"])
+    v = _read_todo()
+    if key:
+        _todo_cache.update(key=key, v=copy.deepcopy(v))
+    return v
+
+
+def _read_todo():
     try:
         with open(fp("planner.md"), encoding="utf-8") as f:
             lines = f.read().split("\n")
@@ -2248,6 +2265,7 @@ def main():
     if HERMES:
         threading.Thread(target=watch_inputs, daemon=True).start()
     threading.Thread(target=repo_watcher, daemon=True).start()
+    ThreadingHTTPServer.request_queue_size = 128  # default 5: a page load fires ~40 requests (nginx auth subrequests); overflow = 1 s SYN retry
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
     srv.daemon_threads = True
     log("icc-api listening on", PORT)
