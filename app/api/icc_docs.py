@@ -102,6 +102,27 @@ class Docs:
             base = os.path.basename(os.path.dirname(rel)) or "Home"
         return base.replace("-", " ").replace("_", " ").capitalize()
 
+    DONE_RE = re.compile(r"^\s*(?:>\s*)?status\s*:\s*\**\s*(done|completed?|implemented|executed|finished)\b", re.I | re.M)
+
+    def done_of(self, rel):
+        """a page counts as completed when its front matter says `status: done` (or completed/implemented/executed),
+        or its first `Status:` line starts with one of those words"""
+        try:
+            meta, text = self.raw(rel)
+        except (OSError, TypeError):
+            return False
+        st = meta.get("status")
+        if st is not None:
+            return bool(re.match(r"(done|completed?|implemented|executed|finished)\b", str(st), re.I))
+        m = re.search(r"^\s*(?:>\s*)?status\s*:", text, re.I | re.M)
+        return bool(m and self.DONE_RE.match(text, m.start()))
+
+    def _entry(self, r, title=None):
+        e = {"title": title or self.title_of(r), "path": r}
+        if self.done_of(r):
+            e["done"] = True
+        return e
+
     # ------------------------------------------------------------ nav
     def nav(self):
         navf = next((self.safe(n) for n in ("nav.yml", "nav.yaml") if os.path.isfile(self.safe(n) or "")), None)
@@ -118,7 +139,7 @@ class Docs:
             if isinstance(it, str):
                 r = self.resolve(it)
                 if r:
-                    out.append({"title": self.title_of(r), "path": r})
+                    out.append(self._entry(r))
             elif isinstance(it, dict):
                 for title, v in it.items():
                     if isinstance(v, str):
@@ -127,7 +148,7 @@ class Docs:
                         else:
                             r = self.resolve(v)
                             if r:
-                                out.append({"title": str(title), "path": r})
+                                out.append(self._entry(r, str(title)))
                     else:
                         kids = self._nav_items(v)
                         idx = next((k for k in kids if k.get("path", "").endswith("index.md") and k["title"] == self.title_of(k["path"])), None)
@@ -148,7 +169,7 @@ class Docs:
                     idx = self.resolve(r)
                     sub.append({"title": self.title_of(idx) if idx else name.capitalize(), "path": idx, "children": [k for k in kids if k.get("path") != idx]})
             elif name.endswith(".md") and name not in ("index.md", "README.md") or (name in ("index.md", "README.md") and not rel):
-                out.append({"title": self.title_of(r), "path": r})
+                out.append(self._entry(r))
         return out + sub
 
     # ------------------------------------------------------------ rendering

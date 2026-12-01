@@ -46,7 +46,7 @@
   /* ---------- rendering ---------- */
   const navTree = (items, cur, depth = 0) => `<ul class="dnav-l${depth}">${items.map((it) => {
     const open = it.children && containsPath(it, cur);
-    const self = it.path ? `<a href="${it.url ? esc(it.url) : docHref(it.path)}" class="${it.path === cur ? "on" : ""}" ${it.url ? 'target="_blank" rel="noopener"' : ""}>${esc(it.title)}</a>` : `<span>${esc(it.title)}</span>`;
+    const self = it.path ? `<a href="${it.url ? esc(it.url) : docHref(it.path)}" class="${it.path === cur ? "on" : ""}" ${it.url ? 'target="_blank" rel="noopener"' : ""}>${it.done ? '<span class="dn-done" title="Completed">✓</span>' : ""}${esc(it.title)}</a>` : `<span>${esc(it.title)}</span>`;
     if (!it.children || !it.children.length) return `<li>${self}</li>`;
     return `<li class="grp"><details ${open || depth === 0 && items.length < 9 ? "open" : ""}><summary>${self}</summary>${navTree(it.children, cur, depth + 1)}</details></li>`;
   }).join("")}</ul>`;

@@ -75,6 +75,10 @@ for page-specific styles. Relative `.md` links open inside ICC; links from the c
 `docs/` do too. Coming from MkDocs: copy `docs/`, convert `nav:` to `nav.yml` and copy the icon SVGs you use from
 `material/templates/.icons/` — that is all.
 
+Completed pages (plans, runbooks) get a green check in the page tree: set `status: done` in the front matter
+(also `completed`, `implemented`, `executed`), or start the page's first `Status:` line with one of those words,
+e.g. `Status: **done 2026-12-01**`.
+
 The files in [`example/config/`](../example/config) document every field in comments. Short reference:
 
 **inventory.yaml node**: `id`, `name`, `site`, `type`, `logo`, `ip`, `url`, `os`, `role`, `parent`, `notes`, `probe` (`icmp` | `tcp:<port>` | `http` | `none`), `pve` (`node/NAME`, `qemu/ID`, `lxc/ID`), `k8s` (node name), `win` (windows_exporter hostname), `expect: stopped`, `building`, `floor: <bld>/<floor>`, `docs`, `inferred: true`, `priority`.

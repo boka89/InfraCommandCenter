@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.9-alpha] — 2026-12-01
+
+### Added
+- Docs: completed pages get a green check in the page tree, so finished plans stand out from open ones. A page counts as completed when its front matter has `status: done` (also `completed`, `implemented`, `executed`) or its first `Status:` line starts with one of those words (`Status: **done 2026-12-01**`).
+
 ## [0.4.8-alpha] — 2026-12-01
 
 ### Changed
