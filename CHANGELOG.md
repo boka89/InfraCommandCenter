@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.10-alpha] — 2026-12-01
+
+### Fixed
+- Planner: the task **Edit** button closed the drawer instead of opening the edit form. The "click outside closes the drawer" handler saw the button only after the drawer had been re-rendered (button detached), treated it as an outside click and closed the drawer. Detached click targets are now ignored.
+
 ## [0.4.9-alpha] — 2026-12-01
 
 ### Added

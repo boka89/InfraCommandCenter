@@ -799,7 +799,8 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#scope-btn")) { e.preventDefault(); return openScope(); }
   if ($("#scope-pop") && !e.target.closest("#scope-pop")) $("#scope-pop").remove();
   const t = e.target.closest("[data-node],[data-task],[data-f],[data-range],[data-gtab],[data-gsite],.x,#theme,#attn");
-  if (!t) { if (!$("#drawer").hidden && !e.target.closest("#drawer")) closeDrawer(); return; }
+  // outside click closes the drawer; a button that re-rendered the drawer (Edit, Cancel…) is detached by now, so it is not "outside"
+  if (!t) { if (!$("#drawer").hidden && e.target.isConnected && !e.target.closest("#drawer")) closeDrawer(); return; }
   if (t.matches(".x")) return closeDrawer();
   if (t.id === "attn") { e.stopPropagation(); location.hash = "#/alarms"; return; }
   if (t.dataset.task !== undefined && !t.dataset.f) { e.stopPropagation(); return openTask(+t.dataset.task); }
