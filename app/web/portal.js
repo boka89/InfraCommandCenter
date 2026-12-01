@@ -120,8 +120,12 @@ async function loadHermesHealth() { try { S.hHealth = await papi("GET", "/hermes
 async function loadHermes() {
   const before = JSON.stringify(S.hermes.map((x) => [x.id, x.status]));
   const beforeIn = JSON.stringify(S.hermes.map((x) => [x.id, x.status, !!x.input]));
+  const was = Object.fromEntries(S.hermes.map((x) => [x.id, x.status]));
   try { S.hermes = (await papi("GET", "/hermes/activity")).jobs; } catch (_) { /* portal-api down */ }
   renderSide();
+  if (S.hermesSeen) for (const j of S.hermes) if (["running", "queued"].includes(was[j.id]) && !["running", "queued"].includes(j.status) && window.hxFinished) window.hxFinished(j);
+  S.hermesSeen = true;
+  if (window.hxTitle) window.hxTitle();
   if (current === "hermes" && beforeIn !== JSON.stringify(S.hermes.map((x) => [x.id, x.status, !!x.input])) && window.hxStatusChanged) window.hxStatusChanged();
   else if (window.hxTick) window.hxTick(); // keeps "working · n min" current
   if (current === "alarms" && before !== JSON.stringify(S.hermes.map((x) => [x.id, x.status])) && $("#drawer").hidden) render();
@@ -281,7 +285,10 @@ render = function (keep) { // eslint-disable-line no-global-assign
 (async () => {
   await loadMe(); await Promise.all([loadHermes(), loadHermesHealth(), loadPrefs()]);
   if (await loadTodoApi()) render();
-  setInterval(loadHermes, 10000);
+  (function hermesLoop() { // every 3 s while the AI works, else every 10 s
+    const busy = S.hermes.some((j) => j.status === "running" || j.status === "queued");
+    setTimeout(async () => { await loadHermes(); hermesLoop(); }, busy ? 3000 : 10000);
+  })();
   setInterval(async () => { const was = S.hHealth && S.hHealth.ok; await loadHermesHealth(); if (current === "hermes" && was !== S.hHealth.ok && window.paintMain) paintMain(); }, 30000);
   setInterval(async () => { if (await loadTodoApi() && current === "planner" && $("#drawer").hidden) render(); }, 60000);
 })();

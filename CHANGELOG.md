@@ -2,6 +2,20 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.3.2-alpha] — 2026-12-01
+
+### Changed
+- Hermes chats are live without reloading. A running answer shows a **run card**: what the agent is doing right now (for example "Running a command" with the command), a live elapsed timer, the step count, the agent's own **plan** as a checklist with progress (when it uses its todo tool), and a step timeline with a status mark, an icon and the duration per step. Failed steps are marked, and every step opens to show its result. Finished answers keep this as a collapsible "Worked for 4 min · 23 steps" summary.
+- Sending is instant: your message and the run card appear at once. Sending while the agent is still working shows a note instead of an error dialog.
+- The sidebar and the status strip show a spinner, the elapsed time and the current step for every running chat. They refresh every few seconds while something runs.
+- A toast appears when a run finishes while you are on another page or chat, with an **Open** button. The browser tab title shows how many AI threads are working.
+- "New activity" button when new output arrives while you are scrolled up. Finishing no longer jumps the scroll position.
+- Result badges and status dots use the design's shapes and tokens instead of emoji and fixed colours.
+
+### Fixed
+- Coming back to a running chat (from another chat or page) did not restart live updates, so the page looked stuck until a reload.
+- The API saves progress on every tool start/finish (not only every 2 s), keeps each step's result preview, matches step results by tool-call id, and stores the agent's plan and current reasoning.
+
 ## [0.3.1-alpha] — 2026-12-01
 
 ### Changed

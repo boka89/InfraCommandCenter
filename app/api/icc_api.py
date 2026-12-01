@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.3.1-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.3.2-alpha")
 E = os.environ.get
 
 
@@ -902,8 +902,14 @@ def chat_meta(c):
     asks = bool(c.get("unread") and last and last.get("status") == "completed" and _asks(last.get("text") or ""))
     state = "input" if (j and j.get("input")) or asks or (c.get("unread") and last and last.get("status") in ("failed", "interrupted")) else \
         "working" if running else "ready" if c.get("unread") else ""
+    now = None
+    if running:
+        st = (last.get("steps") or [])
+        cur = st[-1] if st and "ok" not in st[-1] else None
+        now = {"since": last.get("started") or last.get("ts"), "steps": len(st),
+               "doing": (f"{cur['tool']}: {cur.get('preview') or ''}" if cur else "Writing the answer" if last.get("text") else "Thinking")[:140]}
     return {k: c.get(k) for k in ("id", "title", "folder", "pinned", "archived", "created", "updated", "unread")} | {"running": running, "state": state, "asks": asks, "count": len(c.get("messages") or []),
-                                         "result": (last or {}).get("result"), "duration": (last or {}).get("duration")}
+                                         "result": (last or {}).get("result"), "duration": (last or {}).get("duration"), "now": now}
 
 
 def list_chats(user, q=""):
@@ -983,7 +989,7 @@ def folder_instructions(user, fid):
 
 def chat_progress(j, force=False):
     """write the run's tool steps and partial answer into its chat message (the UI polls the chat)"""
-    if not j.get("chat") or (not force and time.time() - j.get("_saved", 0) < 2):
+    if not j.get("chat") or (not force and time.time() - j.get("_saved", 0) < 1):
         return
     j["_saved"] = time.time()
     with chat_lock:
@@ -996,6 +1002,11 @@ def chat_progress(j, force=False):
                     m["status"] = "running"
                 m["text"] = j.get("output") or ""
                 m["steps"] = (j.get("steps") or [])[-120:]
+                m["started"] = j.get("started")
+                for k in ("todos", "thinking"):
+                    if j.get(k):
+                        m[k] = j[k]
+        c["live"] = time.time()
         save_chat(j["login"], c)
 
 
@@ -1012,6 +1023,10 @@ def chat_finished(j):
                 m["text"] = j.get("output") or ""
                 m["steps"] = (j.get("steps") or [])[-120:]
                 m["duration"] = int((j.get("finished") or time.time()) - (j.get("started") or j.get("created") or time.time()))
+                m["started"], m["finished"] = j.get("started"), j.get("finished")
+                m.pop("thinking", None)
+                if j.get("todos"):
+                    m["todos"] = j["todos"]
                 if j.get("kind") in ("alarm", "task"):
                     m["result"] = run_result(m["text"]) if j["status"] == "completed" else "failed"
                 if j.get("error") and j["status"] != "completed":
@@ -1219,6 +1234,23 @@ def _push_event(j, ev):
         jobs_lock.notify_all()
 
 
+TODO_TOOLS = ("todo", "todo_list", "todo_write")
+TODO_RE = re.compile(r'"content"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"status"\s*:\s*"(\w+)"|"status"\s*:\s*"(\w+)"\s*,\s*"content"\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
+def parse_todos(text):
+    """the agent's own task list (Hermes todo tool result; may be cut at 500 chars) -> [{text, status}]"""
+    out = []
+    for m in TODO_RE.finditer(text or ""):
+        content, status = (m.group(1), m.group(2)) if m.group(1) is not None else (m.group(4), m.group(3))
+        try:
+            content = json.loads(f'"{content}"')
+        except ValueError:
+            pass
+        out.append({"text": content[:200], "status": status if status in ("pending", "in_progress", "completed", "cancelled") else "pending"})
+    return out[:30]
+
+
 def run_job(jid):
     j = JOBS[jid]
     if j["kind"] in ("task", "alarm"):  # one unattended run at a time, FIFO
@@ -1279,12 +1311,30 @@ def run_job(jid):
                         if name == "message.delta":
                             j["output"] += ev.get("delta", "")
                         elif name == "tool.started":
-                            j.setdefault("steps", []).append({"tool": str(ev.get("tool") or "")[:60], "preview": str(ev.get("preview") or "")[:240], "t": time.time()})
-                        elif name == "tool.completed" and j.get("steps"):
-                            st_ = next((x for x in reversed(j["steps"]) if x["tool"] == ev.get("tool") and "ok" not in x), None)
+                            j.setdefault("steps", []).append({"tool": str(ev.get("tool") or "")[:60], "preview": str(ev.get("preview") or "")[:240], "t": time.time(),
+                                                              **({"cid": str(ev["tool_call_id"])[:80]} if ev.get("tool_call_id") else {})})
+                            j.pop("thinking", None)
+                        elif name in ("tool.completed", "tool.failed") and j.get("steps"):
+                            cid = ev.get("tool_call_id")
+                            st_ = next((x for x in reversed(j["steps"]) if "ok" not in x and ((cid and x.get("cid") == cid) or (not cid and x["tool"] == ev.get("tool")))), None)
                             if st_:
-                                st_["ok"] = str(ev.get("error")).lower() not in ("true", "1")
+                                st_["ok"] = name != "tool.failed" and str(ev.get("error")).lower() not in ("true", "1")
                                 st_["dur"] = ev.get("duration")
+                                if ev.get("preview"):
+                                    st_["out"] = str(ev["preview"])[:300]
+                            if ev.get("tool") in TODO_TOOLS:
+                                td = parse_todos(ev.get("preview") or "")
+                                if td:
+                                    j["todos"] = td
+                        elif name == "reasoning.available" and ev.get("text"):
+                            j["thinking"] = str(ev["text"])[-400:]
+                        elif name in ("subagent.start", "subagent.complete"):
+                            if name == "subagent.start":
+                                j.setdefault("steps", []).append({"tool": "subagent", "preview": str(ev.get("preview") or ev.get("goal") or "")[:240], "t": time.time()})
+                            else:
+                                st_ = next((x for x in reversed(j.get("steps") or []) if x["tool"] == "subagent" and "ok" not in x), None)
+                                if st_:
+                                    st_["ok"], st_["dur"] = True, round(time.time() - st_["t"], 1)
                         if name == "approval.request" and AUTO_APPROVE:  # AI-first: runs started from ICC have full access
                             ch = ev.get("choices") or ["once"]
                             choice = "session" if "session" in ch else "once"
@@ -1293,8 +1343,8 @@ def run_job(jid):
                                 ev = dict(ev, auto_approved=choice)
                             except Exception as ex:
                                 log("approve failed", ex)
-                        _push_event(j, {k: v for k, v in ev.items() if k in ("event", "delta", "tool", "preview", "duration", "error", "text", "command", "description", "auto_approved", "output", "timestamp", "seq")})
-                        chat_progress(j)
+                        _push_event(j, {k: v for k, v in ev.items() if k in ("event", "delta", "tool", "preview", "duration", "error", "text", "command", "description", "auto_approved", "output", "timestamp", "seq", "tool_call_id")})
+                        chat_progress(j, force=name not in ("message.delta", "reasoning.available"))
                         if name.startswith("run.") and name[4:] in TERMINAL:
                             status = name[4:]
                             if ev.get("output"):

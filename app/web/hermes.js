@@ -1,12 +1,13 @@
 /* ICC — AI chat workspace (Hermes Agent), modelled on Open WebUI "Folders & Projects":
    nested folders (a folder = project: its instructions act as system prompt for its chats, inherited by
    subfolders), chats grouped by date, pin / archive / rename / move (menu or drag & drop) / delete,
-   full-text search, unread markers, live streaming answers with tool steps, stop.
+   full-text search, unread markers, live run card (what the agent is doing now, its plan, a step timeline
+   with results, elapsed timers), optimistic send, finish toasts, stop.
    Folders + instructions: Git (settings/hermes/<login>.yaml). Transcripts: ICC data volume.
    Loaded after app.js + portal.js (uses S, $, esc, icon, md, mdBlock, papi, streamJob, fmtDT, render …). */
 "use strict";
 
-S.hx = { folders: [], chats: [], loaded: false, chat: null, q: "", qIds: null, draft: "", liveJob: null,
+S.hx = { folders: [], chats: [], loaded: false, chat: null, q: "", qIds: null, draft: "",
   open: (() => { try { return JSON.parse(localStorage.getItem("hxOpen")) || {}; } catch (_) { return {}; } })() };
 const hxR = () => route().params;
 const go = (h) => { S.forceRender = true; location.hash = h; };
@@ -27,10 +28,12 @@ async function hxLoadChat(id) {
 
 /* ---------------- sidebar ---------------- */
 function chatItem(c, depth = 0) {
-  const on = hxR().c === c.id;
-  return `<div class="hx-item ${on ? "on" : ""}" draggable="true" data-drag-chat="${c.id}" style="padding-left:${10 + depth * 14}px">
+  const on = hxR().c === c.id, n = c.now;
+  const mark = c.running ? `<span class="hx-busy" title="${esc(n ? n.doing : AGENT() + " is working")}"><span class="spin xs"></span>${n && n.since ? `<span data-since="${n.since}"></span>` : ""}</span>`
+    : c.state === "input" ? `<span class="sdot need" title="${esc(AGENT())} needs your input"></span>` : c.unread ? '<span class="hx-unread" title="New answer"></span>' : "";
+  return `<div class="hx-item ${on ? "on" : ""} ${c.running ? "live" : ""}" draggable="true" data-drag-chat="${c.id}" style="padding-left:${10 + depth * 14}px">
     <a href="#/hermes?c=${c.id}" class="hx-t" title="${esc(c.title)}">${c.pinned ? icon("pin", "xs0") : ""}${esc(c.title)}</a>
-    ${c.running ? '<span class="hdot on" title="${esc(AGENT())} is answering"></span>' : c.unread ? '<span class="hx-unread" title="New answer"></span>' : ""}
+    ${mark}
     <button class="hx-dots" data-menu-chat="${c.id}" aria-label="Chat actions">${icon("dots")}</button></div>`;
 }
 function folderNode(f, depth) {
@@ -101,33 +104,81 @@ function downBanner() {
   return S.hHealth && !S.hHealth.ok ? `<div class="banner bad">${dot("down")}<span><b>${esc(AGENT())} is not reachable</b> (${esc(S.hHealth.error || "no answer")}). ICC talks to the Hermes Agent API server (ICC_HERMES_URL); messages can't be sent until it answers. See docs/ai-hermes.md.</span></div>` : "";
 }
 function composer(ph) {
-  const busy = hxR().c && S.hx.chat && S.hx.chat.messages && S.hx.chat.messages.length && ["queued", "running"].includes(S.hx.chat.messages[S.hx.chat.messages.length - 1].status);
+  const ms = (S.hx.chat && S.hx.chat.messages) || [], last = ms[ms.length - 1];
+  const busy = (hxR().c || S.hx.chat?.id === "_new") && LIVE(last);
   const down = S.hHealth && !S.hHealth.ok;
   return `<form id="hx-form" class="hx-composer"><textarea id="hx-in" rows="1" placeholder="${esc(ph)}">${esc(S.hx.draft)}</textarea>
-    ${busy ? `<button type="button" class="ghost" id="hx-stop">${icon("stop")}Stop</button>` : `<button class="primary" type="submit" id="hx-send" ${down ? "disabled" : ""} aria-label="Send">${icon("send")}</button>`}</form>
-    <div class="hx-foot faint">Enter to send · Shift+Enter new line · ${esc(AGENT())} has full infrastructure access; config changes are committed to Git under your name.</div>`;
+    ${busy ? `<button type="button" class="ghost" id="hx-stop" ${last.job ? "" : "disabled"}>${icon("stop")}Stop</button>` : `<button class="primary" type="submit" id="hx-send" ${down ? "disabled" : ""} aria-label="Send">${icon("send")}</button>`}</form>
+    <div class="hx-foot faint" id="hx-foot">Enter to send · Shift+Enter new line · ${esc(AGENT())} has full infrastructure access; config changes are committed to Git under your name.</div>`;
 }
 function crumbs(fid) {
   const p = fPath(fid);
   return p.length ? `<span class="hx-crumbs">${icon("folder")}${p.map((f) => `<a href="#/hermes?f=${f.id}">${esc(f.name)}</a>`).join('<span class="faint">/</span>')}</span>` : '<span class="faint">No folder</span>';
 }
-const RESULT = { resolved: ["ok", "✅ Resolved"], partial: ["warn", "⚠️ Partly resolved"], failed: ["bad", "❌ Not resolved"], needs: ["need", "🙋 Needs you"] };
-const resultPill = (r) => (RESULT[r] ? `<span class="res-pill ${RESULT[r][0]}">${RESULT[r][1]}</span>` : "");
-const durTxt = (s) => (s == null ? "" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
-function stepsHtml(m, live) {
-  const st = m.steps || [];
-  if (!st.length) return live ? "" : "";
-  const row = (x) => `<li class="${x.ok === false ? "bad" : x.ok ? "" : "run"}"><span class="st-tool">${esc(x.tool)}</span><span class="st-prev">${esc(x.preview || "")}</span></li>`;
-  if (live) return `<div class="hx-live-steps"><div class="faint">Working · ${st.length} step${st.length === 1 ? "" : "s"}</div><ul class="st-list">${st.slice(-6).map(row).join("")}</ul></div>`;
-  return `<details class="hx-steps-done"><summary>${st.length} step${st.length === 1 ? "" : "s"}${m.duration != null ? ` · ${durTxt(m.duration)}` : ""}</summary><ul class="st-list">${st.map(row).join("")}</ul></details>`;
+const RESULT = { resolved: ["ok", "up", "Resolved"], partial: ["warn", "warn", "Partly resolved"], failed: ["bad", "down", "Not resolved"], needs: ["need", "need", "Needs you"] };
+const resultPill = (r) => (RESULT[r] ? `<span class="res-pill ${RESULT[r][0]}"><span class="dot ${RESULT[r][1]}"></span>${RESULT[r][2]}</span>` : "");
+const durTxt = (s) => (s == null ? "" : s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+/* elapsed clock for live elements: <span data-since="<epoch s>">, updated every second by the ticker below */
+const elap = (sec) => { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60; return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(x).padStart(2, "0")}s` : `${x}s`; };
+function tick() { const now = Date.now() / 1000; document.querySelectorAll("[data-since]").forEach((el) => { el.textContent = elap(now - +el.dataset.since); }); }
+setInterval(tick, 1000);
+const LIVE = (m) => ["sending", "queued", "running"].includes(m && m.status);
+/* tool -> icon + human label */
+const TOOLS = [[/^(terminal|execute_code|process)/, "terminal", "Running a command"], [/^browser/, "globe", "Using the browser"], [/^web_/, "globe", "Reading the web"],
+  [/^(read_file|search_files)/, "file", "Reading files"], [/^(write_file|patch)/, "edit", "Editing files"], [/^skill/, "book", "Using a skill"],
+  [/^(delegate_task|subagent)/, "users", "Working with a sub-agent"], [/^todo/, "planner", "Updating the plan"], [/^(memory|context_notes)/, "book", "Taking notes"],
+  [/^vision/, "eye", "Looking at an image"], [/^tool_(call|search|describe)/, "plug", "Using a connected tool"]];
+const toolInfo = (t) => { const x = TOOLS.find(([re]) => re.test(t || "")); return x ? { ic: x[1], label: x[2] } : { ic: "play", label: `Using ${t}` }; };
+Object.assign(ICON_PATHS, {
+  terminal: "M4 5h16v14H4z M7.5 9.5l3 2.5-3 2.5 M12.5 15h4", globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z",
+  file: "M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6", book: "M5 4.5A1.5 1.5 0 0 1 6.5 3H19v16H6.5A1.5 1.5 0 0 0 5 20.5z M5 20.5A1.5 1.5 0 0 0 6.5 22H19v-3",
+  users: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14c1.9.8 3 2.9 3 6",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", plug: "M9 3v5 M15 3v5 M6 8h12v3a6 6 0 0 1-12 0z M12 17v4",
+  down: "M6 9l6 6 6-6" });
+function stepRow(x) {
+  const st = x.ok === false ? "bad" : x.ok ? "ok" : "run", ti = toolInfo(x.tool);
+  const head = `<i class="mk ${st}"></i>${icon(ti.ic, "st-ic")}<span class="st-tool">${esc(x.tool)}</span><span class="st-prev">${esc(x.preview || "")}</span>
+    <span class="st-dur">${st === "run" && x.t ? `<span data-since="${x.t}"></span>` : +x.dur >= 1 ? esc(durTxt(+x.dur)) : ""}</span>`;
+  return x.out ? `<li class="${st}"><details><summary>${head}</summary><pre class="st-out">${esc(x.out)}</pre></details></li>` : `<li class="${st}"><div class="st-row">${head}</div></li>`;
 }
-function msgHtml(m, i) {
+const TODO_ST = { completed: ["ok", "done"], in_progress: ["run", "doing"], pending: ["", "backlog"], cancelled: ["skip", "stop"] };
+function planHtml(todos, live) {
+  if (!todos || !todos.length) return "";
+  const done = todos.filter((t) => t.status === "completed").length;
+  return `<div class="run-plan"><div class="run-sub"><b>Plan</b><span class="faint">${done} of ${todos.length} done</span><span class="run-bar"><i style="width:${Math.round((100 * done) / todos.length)}%"></i></span></div>
+    <ul class="plan">${todos.map((t) => { const [c, ic] = TODO_ST[t.status] || TODO_ST.pending; return `<li class="${c}">${t.status === "in_progress" && live ? '<span class="spin xs"></span>' : icon(ic, "pl-ic")}<span>${esc(t.text)}</span></li>`; }).join("")}</ul></div>`;
+}
+function runCard(m) {
+  const st = m.steps || [], fails = st.filter((x) => x.ok === false).length;
+  const cnt = `${st.length} step${st.length === 1 ? "" : "s"}${fails ? ` · ${fails} failed` : ""}`;
+  if (LIVE(m)) {
+    const cur = st.length && !("ok" in st[st.length - 1]) ? st[st.length - 1] : null;
+    const doing = m.status === "sending" ? "Sending" : m.status === "queued" ? "Queued, waiting for the agent" : cur ? toolInfo(cur.tool).label : m.text ? "Writing the answer" : "Thinking";
+    const shown = S.hx.allSteps ? st : st.slice(-6), hidden = st.length - shown.length;
+    return `<div class="run live" id="hx-run">
+      <div class="run-h"><span class="spin"></span><span class="run-doing"><b>${esc(doing)}</b>${cur && cur.preview ? `<span class="run-prev">${esc(cur.preview)}</span>` : ""}</span>
+        <span class="run-meta">${st.length ? `${cnt} · ` : ""}<span data-since="${m.started || m.ts || Date.now() / 1000}">${elap(Date.now() / 1000 - (m.started || m.ts || Date.now() / 1000))}</span></span></div>
+      ${!cur && !m.text && m.thinking ? `<div class="run-think">${esc(m.thinking)}</div>` : ""}
+      ${planHtml(m.todos, true)}
+      ${st.length ? `<ol class="stl">${hidden ? `<li class="more"><button class="linkish" id="hx-allsteps">${hidden} earlier step${hidden === 1 ? "" : "s"}</button></li>` : ""}${shown.map(stepRow).join("")}</ol>` : ""}
+    </div>`;
+  }
+  if (!st.length && !(m.todos || []).length) return "";
+  const took = m.duration != null ? `Worked for ${durTxt(m.duration)} · ` : "";
+  return `<details class="run done"><summary>${icon("chevright", "run-tw")}<span>${took}${cnt}</span>${(m.todos || []).length ? `<span class="faint">· plan ${m.todos.filter((t) => t.status === "completed").length}/${m.todos.length}</span>` : ""}</summary>
+    ${planHtml(m.todos)}<ol class="stl">${st.map(stepRow).join("")}</ol></details>`;
+}
+const whenTxt = (ts) => (ts ? fmtDT(new Date(ts * 1000).toISOString()) : "");
+function msgHtml(m) {
   if (m.role === "user" && m.system) return `<div class="msg sys"><div class="bubble">${mdBlock(m.text)}</div></div>`;
-  if (m.role === "user") return `<div class="msg me"><div class="bubble">${md(m.text)}</div></div>`;
-  const live = ["queued", "running"].includes(m.status);
-  const body = m.text ? mdBlock(m.text) : live ? `<span class="faint">${m.status === "queued" ? "Queued…" : "Thinking…"}</span>` : (m.status === "completed" ? '<span class="faint">(no answer text)</span>' : "");
-  return `<div class="msg bot" ${live ? `id="hx-live" data-job="${esc(m.job || "")}"` : ""}>${m.result ? `<div>${resultPill(m.result)}</div>` : ""}<div class="steps" ${live ? 'id="hx-steps"' : ""}>${stepsHtml(m, live)}</div><div class="bubble">${body}${m.error ? `<div class="bad-text">${esc(m.error)}</div>` : ""}</div>${live ? `<div id="hx-ask">${askHtml((S.hermes.find((x) => x.id === m.job) || {}).input)}</div>` : ""}
-    <div class="hx-meta faint">${m.status && m.status !== "completed" ? `${esc(m.status)} · ` : ""}${m.job ? `<a href="#" data-joblog="${esc(m.job)}">log</a>` : ""}</div></div>`;
+  if (m.role === "user") return `<div class="msg me"><div class="bubble">${md(m.text)}</div>${m.ts ? `<div class="hx-meta faint">${esc(whenTxt(m.ts))}</div>` : ""}</div>`;
+  const live = LIVE(m);
+  const body = m.text ? mdBlock(m.text) : live ? "" : m.status === "completed" ? '<span class="faint">(no answer text)</span>' : "";
+  const meta = [m.status && !["completed", "running", "queued", "sending"].includes(m.status) ? `<span class="hx-st ${esc(m.status)}">${esc(m.status)}</span>` : "",
+    !live && m.ts ? esc(whenTxt(m.finished || m.ts)) : "", m.job ? `<a href="#" data-joblog="${esc(m.job)}">log</a>` : ""].filter(Boolean).join(" · ");
+  return `<div class="msg bot ${live ? "is-live" : ""}" ${live ? `id="hx-live" data-job="${esc(m.job || "")}"` : ""}>${m.result ? `<div>${resultPill(m.result)}</div>` : ""}
+    ${runCard(m)}<div class="bubble">${body}${m.error ? `<div class="bad-text">${esc(m.error)}</div>` : ""}</div>${live ? `<div id="hx-ask">${askHtml((S.hermes.find((x) => x.id === m.job) || {}).input)}</div>` : ""}
+    ${meta ? `<div class="hx-meta faint">${meta}</div>` : ""}</div>`;
 }
 function askHtml(inp) {
   if (!inp) return "";
@@ -151,9 +202,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.
 
 function mainHtml() {
   const r = hxR();
-  if (r.c) {
+  if (r.c || (S.hx.chat && S.hx.chat.id === "_new")) {
     const c = S.hx.chat;
-    if (!c || c.id !== r.c) return '<div class="hx-center faint">loading…</div>';
+    if (!c || (r.c && c.id !== r.c)) return '<div class="hx-center faint">loading…</div>';
     if (c.missing) return `<div class="hx-center"><span class="bad-text">${esc(c.missing)}</span></div>`;
     const lastM = c.messages[c.messages.length - 1] || {};
     return `<header class="hx-head"><button class="hx-title" id="hx-rename" title="Rename">${esc(c.title)}</button>${SYSF[c.folder] ? `<a class="faint" href="#/hermes?f=${c.folder}">${icon(SYSF[c.folder][0], "xs")} ${SYSF[c.folder][1]}</a>` : crumbs(c.folder)}${resultPill(lastM.result)}<span class="sp"></span>
@@ -162,6 +213,7 @@ function mainHtml() {
         <button class="ghost sm" data-chat-act="archive">${icon("archive")}${c.archived ? "Unarchive" : "Archive"}</button>
         <button class="ghost sm danger" data-chat-act="delete" aria-label="Delete chat">${icon("trash")}</button></header>
       ${downBanner()}
+      <button class="hx-jump" id="hx-jump" hidden>${icon("down")}New activity</button>
       <div class="hx-msgs" id="hx-msgs">${c.messages.length ? c.messages.map(msgHtml).join("") : `<div class="hx-center faint">Ask ${esc(AGENT())} anything about the infrastructure.${c.folder && fPath(c.folder).some((f) => f.instructions) ? " This folder's instructions apply." : ""}</div>`}</div>
       ${composer(`Message ${AGENT()}…`)}`;
   }
@@ -190,26 +242,45 @@ function mainHtml() {
 }
 
 /* ---------------- status strip: chats where the AI is busy, waits for you, or has an unread answer ---------------- */
-const HX_ST = { input: ["need", "Input required"], working: ["busy", "Working"], ready: ["ok", "Ready"] };
+const HX_ST = { input: ["need", "Needs you"], working: ["busy", "Working"], ready: ["ok", "Ready"] };
 function stripHtml() {
   const mine = S.hx.chats.filter((c) => !c.archived && HX_ST[c.state]).map((c) => {
     const j = S.hermes.find((x) => x.chat === c.id && (x.status === "running" || x.status === "queued"));
-    return { href: `#/hermes?c=${c.id}`, title: c.title, st: c.state, sub: c.state === "input" ? (j && j.input ? (j.input.kind === "approval" ? "approve a command" : "answer a question") : c.asks ? "asks you something" : "run failed, take a look") : c.state === "working" ? `working · ${ago(j ? j.started || j.created : c.updated)}` : "ready", t: c.updated, on: hxR().c === c.id };
+    const sub = c.state === "input" ? (j && j.input ? (j.input.kind === "approval" ? "approve a command" : "answer a question") : c.asks ? "asks you something" : "run failed, take a look")
+      : c.state === "working" ? (c.now ? c.now.doing : "working") : "answer ready";
+    return { href: `#/hermes?c=${c.id}`, title: c.title, st: c.state, sub, since: c.state === "working" ? (c.now && c.now.since) || (j && (j.started || j.created)) : null, t: c.updated, on: hxR().c === c.id };
   });
-  const runs = S.hermes.filter((j) => j.kind !== "chat" && (j.status === "running" || j.status === "queued")).map((j) => ({
-    job: j.id, title: j.title, st: j.input ? "input" : "working", sub: `${j.kind === "alarm" ? "alarm fix" : "Planner task"} · ${j.input ? "answer a question" : `working · ${ago(j.started || j.created)}`}`, t: j.created }));
+  const runs = S.hermes.filter((j) => j.kind !== "chat" && !j.chat && (j.status === "running" || j.status === "queued")).map((j) => ({
+    job: j.id, title: j.title, st: j.input ? "input" : "working", sub: `${j.kind === "alarm" ? "alarm fix" : "Planner task"} · ${j.input ? "answer a question" : j.status}`, since: j.started || j.created, t: j.created }));
   const all = [...mine, ...runs].sort((a, b) => ["input", "working", "ready"].indexOf(a.st) - ["input", "working", "ready"].indexOf(b.st) || b.t - a.t);
-  if (!all.length) return `<div class="hx-strip empty"><span class="faint">No open AI threads. ${esc(AGENT())} is idle.</span></div>`;
-  return `<div class="hx-strip">${all.map((x) => `<a class="hx-chip ${x.on ? "on" : ""}" ${x.href ? `href="${x.href}"` : `href="#" data-job="${esc(x.job)}"`} title="${esc(HX_ST[x.st][1])}">
-      <span class="sdot ${HX_ST[x.st][0]}"></span><span class="hx-chip-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></a>`).join("")}</div>`;
+  if (!all.length) return `<div class="hx-strip empty"><span class="faint">${esc(AGENT())} is idle. Running work shows up here live.</span></div>`;
+  return `<div class="hx-strip">${all.map((x) => `<a class="hx-chip ${x.st} ${x.on ? "on" : ""}" ${x.href ? `href="${x.href}"` : `href="#" data-job="${esc(x.job)}"`} title="${esc(HX_ST[x.st][1])}">
+      ${x.st === "working" ? '<span class="spin xs"></span>' : `<span class="sdot ${HX_ST[x.st][0]}"></span>`}<span class="hx-chip-t"><b>${esc(x.title)}</b><small>${x.since ? `<span data-since="${x.since}">${elap(Date.now() / 1000 - x.since)}</span> · ` : ""}${esc(x.sub)}</small></span></a>`).join("")}</div>`;
 }
-function paintStrip() { const el = $("#hx-strip-wrap"); if (el) el.innerHTML = stripHtml(); }
+function paintStrip() { const el = $("#hx-strip-wrap"); if (el) { el.innerHTML = stripHtml(); tick(); } }
 window.hxTick = () => { if (current === "hermes") paintStrip(); };
 window.hxStatusChanged = async () => {
   await hxLoad(); paintStrip(); paintSide();
   const live = $("#hx-live");
   if (live) { const j = S.hermes.find((x) => x.id === live.dataset.job); paintInput(j ? j.input : null); }
 };
+/* a run finished: toast when the user is not looking at that chat */
+window.hxFinished = (j) => {
+  if (j.kind === "chat" && !j.chat) return;
+  if (current === "hermes" && j.chat && hxR().c === j.chat && document.visibilityState === "visible") return;
+  const ok = j.status === "completed", href = j.chat ? `#/hermes?c=${j.chat}` : "";
+  const t = document.createElement("div");
+  t.className = `hx-toast ${ok ? "" : "bad"}`;
+  t.innerHTML = `<span class="dot ${ok ? "up" : j.status === "cancelled" ? "stopped" : "down"}"></span><span class="hx-toast-t"><b>${esc(AGENT())} ${ok ? "finished" : j.status}</b><small>${esc(j.title || "")}</small></span>
+    ${href ? `<a class="btn ghost sm" href="${href}">Open</a>` : j.id ? `<a class="btn ghost sm" href="#" data-job="${esc(j.id)}">Open</a>` : ""}<button class="ghost sm" aria-label="Dismiss">${icon("plus", "x45")}</button>`;
+  t.addEventListener("click", (e) => { if (e.target.closest("a,button")) setTimeout(() => t.remove(), 50); });
+  ($("#hx-toasts") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "hx-toasts" }))).appendChild(t);
+  setTimeout(() => t.classList.add("out"), 12000); setTimeout(() => t.remove(), 12600);
+  if (current === "hermes") hxRefreshSide();
+};
+/* tab title: how many AI threads are working */
+const BASE_TITLE = document.title;
+window.hxTitle = () => { const n = S.hermes.filter((j) => j.status === "running" || j.status === "queued").length; document.title = n ? `(${n} working) ${BASE_TITLE}` : BASE_TITLE; };
 
 PAGES.hermes = () => {
   if (!S.hx.loaded) hxLoad().then(() => { if (current === "hermes") { S.forceRender = true; render(); } });
@@ -221,69 +292,93 @@ window.hermesAfterRender = () => {
   afterMain();
 };
 window.paintMain = paintMain;
-function paintMain() { const m = $("#hx-main"); if (m) { m.innerHTML = mainHtml(); afterMain(); } }
-function paintSide() { const s = $("#hx-side"); if (!s) return; const q = document.activeElement?.id === "hx-q"; s.innerHTML = sideHtml(); if (q) { const i = $("#hx-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
-async function hxRefreshSide() { await hxLoad(); paintSide(); }
+function paintMain(keepScroll) {
+  const m = $("#hx-main"); if (!m) return;
+  const box = $("#hx-msgs"), top = box ? box.scrollTop : 0, near = !box || nearBottom(box);
+  m.innerHTML = mainHtml(); afterMain();
+  const nb = $("#hx-msgs"); if (keepScroll && nb && !near) nb.scrollTop = top;
+}
+let sideSig = "";
+function paintSide() {
+  const s = $("#hx-side"); if (!s) return; const q = document.activeElement?.id === "hx-q";
+  s.innerHTML = sideHtml(); tick(); sideSig = sigOf();
+  if (q) { const i = $("#hx-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+const sigOf = () => JSON.stringify([S.hx.chats.map((c) => [c.id, c.title, c.folder, c.state, c.unread, c.pinned, c.archived, c.now && c.now.doing]), S.hx.folders.length, hxR().c, hxR().f]);
+async function hxRefreshSide() { await hxLoad(); if (!$("#hx-menu") && sigOf() !== sideSig) paintSide(); paintStrip(); }
+const nearBottom = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 160;
 function afterMain() {
   const box = $("#hx-msgs"); if (box) box.scrollTop = box.scrollHeight;
   const inp = $("#hx-in"); if (inp) { autosize(inp); if (!S.hx.noFocus) inp.focus({ preventScroll: true }); }
-  const live = $("#hx-live");
-  if (live && live.dataset.job && S.hx.liveJob !== live.dataset.job) { S.hx.liveJob = live.dataset.job; pollChat(hxR().c); }
+  tick(); ensurePoll();
 }
 function autosize(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 260) + "px"; }
 
-let hxPoll = null;
-function pollChat(id) {
+/* ---------------- live updates: poll the open chat while its last answer is running ----------------
+   The server writes steps / plan / partial text into the chat file on every agent event, so a plain GET is
+   enough and survives reloads, network blips and leaving / coming back to the chat. */
+let hxPoll = null, hxPolling = null;
+function ensurePoll() {
+  const id = hxR().c, live = $("#hx-live");
+  if (!id || !live || !live.dataset.job) return;
+  if (hxPolling === id) return;
+  hxPolling = id; pollChat(id, 400);
+}
+function pollChat(id, delay = 1500) {
   clearTimeout(hxPoll);
   hxPoll = setTimeout(async () => {
-    if (current !== "hermes" || hxR().c !== id) return;
-    let c; try { c = await papi("GET", `/hermes/chats/${id}`); } catch (_) { return pollChat(id); }
-    if (hxR().c !== id) return;
-    const last = c.messages[c.messages.length - 1], running = last && last.role === "assistant" && ["queued", "running"].includes(last.status);
-    S.hx.chat = c;
-    const live = $("#hx-live");
-    if (running && live) {
-      const st = $("#hx-steps"), b = $("#hx-live .bubble"), box = $("#hx-msgs");
-      const near = box && box.scrollHeight - box.scrollTop - box.clientHeight < 200;
-      if (st) st.innerHTML = stepsHtml(last, true);
-      if (b && last.text) b.innerHTML = mdBlock(last.text);
-      if (near) box.scrollTop = box.scrollHeight;
-      return pollChat(id);
+    if (current !== "hermes" || hxR().c !== id) { hxPolling = null; return; }
+    let c; try { c = await papi("GET", `/hermes/chats/${id}`); } catch (_) { return pollChat(id, 5000); }
+    if (current !== "hermes" || hxR().c !== id) { hxPolling = null; return; }
+    const last = c.messages[c.messages.length - 1], running = last && last.role === "assistant" && LIVE(last);
+    const prev = S.hx.chat; S.hx.chat = c;
+    const box = $("#hx-msgs"), live = $("#hx-live");
+    if (running && live && prev && prev.messages && prev.messages.length === c.messages.length) {
+      const near = box && nearBottom(box);
+      const run = $("#hx-run"), html = runCard(last);
+      if (run && run.outerHTML !== html) { const open = [...run.querySelectorAll("details[open]")].map((d) => d.parentElement && [...d.parentElement.parentElement.children].indexOf(d.parentElement)); run.outerHTML = html; const nr = $("#hx-run"); open.forEach((i) => nr?.querySelector(".stl")?.children[i]?.querySelector("details")?.setAttribute("open", "")); }
+      const b = $("#hx-live .bubble"), t = last.text ? mdBlock(last.text) : "";
+      if (b && b.dataset.len !== String((last.text || "").length)) { b.innerHTML = t; b.dataset.len = String((last.text || "").length); }
+      const meta = S.hx.chats.find((x) => x.id === id), st = last.steps || [], cur = st.length && !("ok" in st[st.length - 1]) ? st[st.length - 1] : null;
+      if (meta) { meta.now = { since: last.started || last.ts, steps: st.length, doing: cur ? `${cur.tool}: ${cur.preview || ""}`.slice(0, 140) : last.text ? "Writing the answer" : "Thinking" }; paintStrip(); }
+      tick();
+      if (box) { if (near) box.scrollTop = box.scrollHeight; else $("#hx-jump") && ($("#hx-jump").hidden = false); }
+      return pollChat(id, document.visibilityState === "visible" ? 1500 : 5000);
     }
-    S.hx.liveJob = null; S.hx.noFocus = true; paintMain(); S.hx.noFocus = false; hxRefreshSide(); paintStrip(); loadHermes();
-  }, 2500);
+    if (running) { S.hx.noFocus = true; paintMain(true); S.hx.noFocus = false; return pollChat(id, 1500); }
+    hxPolling = null; S.hx.noFocus = true; paintMain(true); S.hx.noFocus = false; hxRefreshSide(); loadHermes();
+  }, delay);
 }
-function follow(jobId) {
-  S.hx.liveJob = jobId; let out = "";
-  streamJob(jobId, (ev) => {
-    const b = $("#hx-live .bubble"), st = $("#hx-steps"), box = $("#hx-msgs");
-    if (!b) return;
-    if (ev.event === "message.delta") { out += ev.delta || ""; b.innerHTML = mdBlock(out); }
-    else if (ev.event?.startsWith("run.") && ev.output) { out = ev.output; b.innerHTML = mdBlock(out); }
-    else if (ev.event === "tool.started" && st) st.insertAdjacentHTML("beforeend", `<span class="step" title="${esc(ev.preview || "")}">${esc(ev.tool)}</span>`);
-    else if (ev.event === "approval.request" && st) st.insertAdjacentHTML("beforeend", `<span class="step warn">approval${ev.auto_approved ? " (auto)" : ""}</span>`);
-    else if (ev.event === "input.request") { const j = S.hermes.find((x) => x.id === jobId); if (j) j.input = ev; paintInput(ev); paintStrip(); }
-    else if (ev.event === "input.settled") { paintInput(null); paintStrip(); }
-    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 200) box.scrollTop = box.scrollHeight;
-  }, async () => {
-    S.hx.liveJob = null;
-    const id = S.hx.chat && S.hx.chat.id;
-    // reload (and so mark read) only the chat that is on screen, never a chat the user has left
-    setTimeout(async () => { if (current !== "hermes") return; if (id && hxR().c === id) await hxLoadChat(id); paintMain(); hxRefreshSide(); paintStrip(); }, 700);
-  });
-}
+document.addEventListener("scroll", (e) => { if (e.target.id === "hx-msgs" && nearBottom(e.target)) { const j = $("#hx-jump"); if (j) j.hidden = true; } }, true);
 
 /* ---------------- actions ---------------- */
 async function hxSend(text) {
-  const msg = (text ?? $("#hx-in")?.value ?? "").trim(); if (!msg) return;
-  S.hx.draft = "";
+  const msg = (text ?? $("#hx-in")?.value ?? "").trim(); if (!msg || S.hx.sending) return;
+  const ms0 = (hxR().c && S.hx.chat && S.hx.chat.id === hxR().c && S.hx.chat.messages) || [];
+  if (LIVE(ms0[ms0.length - 1])) return composerNote(`${AGENT()} is still working on this chat. Wait for the answer, or press Stop first. Your text stays in the box.`, true);
+  S.hx.draft = ""; S.hx.sending = true;
+  const now = Date.now() / 1000, mine = { role: "user", text: msg, ts: now }, pend = { role: "assistant", text: "", status: "sending", ts: now };
+  let id = hxR().c;
+  // show the message and a "Sending" run card at once; the server answer replaces them
+  if (id && S.hx.chat && S.hx.chat.id === id) S.hx.chat.messages.push(mine, pend);
+  else S.hx.chat = { id: "_new", title: msg.slice(0, 80), folder: S.hx.newFolder || null, messages: [mine, pend] };
+  paintMain();
   try {
-    let id = hxR().c;
     if (!id) { const c = await papi("POST", "/hermes/chats", { folder: S.hx.newFolder || null }); id = c.id; S.hx.newFolder = null; }
     const d = await papi("POST", `/hermes/chats/${id}/messages`, { message: msg });
-    S.hx.chat = d.chat; loadHermes();
+    S.hx.chat = d.chat; S.hx.sending = false; loadHermes();
     if (hxR().c !== id) { await hxLoad(); go(`#/hermes?c=${id}`); } else { paintMain(); hxRefreshSide(); }
-  } catch (e) { alert(e.message); }
+  } catch (e) {
+    S.hx.sending = false;
+    const ms = S.hx.chat && S.hx.chat.messages; if (ms && ms[ms.length - 1] === pend) { ms.pop(); ms.pop(); }
+    if (S.hx.chat && S.hx.chat.id === "_new") S.hx.chat = null;
+    S.hx.draft = msg; paintMain(); composerNote(`Not sent: ${e.message}`, true);
+  }
+}
+function composerNote(text, bad) {
+  const f = $("#hx-foot"); if (!f) return;
+  f.textContent = text; f.classList.toggle("bad-text", !!bad); f.classList.add("note");
+  clearTimeout(composerNote.t); composerNote.t = setTimeout(() => { const g = $("#hx-foot"); if (g) { g.classList.remove("bad-text", "note"); g.textContent = `Enter to send · Shift+Enter new line · ${AGENT()} has full infrastructure access; config changes are committed to Git under your name.`; } }, 7000);
 }
 async function chatPatch(id, body) { await papi("POST", `/hermes/chats/${id}`, body); if (S.hx.chat && S.hx.chat.id === id) Object.assign(S.hx.chat, body); await hxLoad(); paintSide(); if (hxR().c === id) paintMain(); }
 async function chatDelete(id) {
@@ -347,16 +442,18 @@ async function folderDelete(id) {
 document.addEventListener("click", async (e) => {
   if (!$("#hx")) return;
   if ($("#hx-menu") && !e.target.closest("#hx-menu")) closeMenu();
-  const t = e.target.closest("#hx-new,#hx-newfolder,#hx-arch,#hx-nofolder,#hx-rename,#hx-stop,#hx-ins-save,[data-toggle],[data-menu-chat],[data-menu-folder],[data-chat-act],[data-folder-act],[data-sugg],[data-joblog]");
+  const t = e.target.closest("#hx-new,#hx-newfolder,#hx-arch,#hx-nofolder,#hx-rename,#hx-stop,#hx-ins-save,#hx-jump,#hx-allsteps,[data-toggle],[data-menu-chat],[data-menu-folder],[data-chat-act],[data-folder-act],[data-sugg],[data-joblog]");
   if (!t) return;
   e.preventDefault(); e.stopPropagation();
   const c = S.hx.chat, fid = hxR().f;
-  if (t.id === "hx-new") { S.hx.newFolder = fid || (c && c.folder) || null; S.hx.chat = null; return go("#/hermes"); }
+  if (t.id === "hx-jump") { const b = $("#hx-msgs"); if (b) b.scrollTo({ top: b.scrollHeight, behavior: "smooth" }); t.hidden = true; return; }
+  if (t.id === "hx-allsteps") { S.hx.allSteps = true; const last = c && c.messages[c.messages.length - 1]; const run = $("#hx-run"); if (run && last) run.outerHTML = runCard(last); tick(); return; }
+  if (t.id === "hx-new") { S.hx.newFolder = fid || (c && c.folder) || null; S.hx.chat = null; S.hx.allSteps = false; return go("#/hermes"); }
   if (t.id === "hx-newfolder") return newFolder(null);
   if (t.id === "hx-arch") { S.hx.showArch = !S.hx.showArch; return paintSide(); }
   if (t.id === "hx-nofolder") { S.hx.newFolder = null; return paintMain(); }
   if (t.id === "hx-rename") { const n = prompt("Chat title", c.title); if (n) chatPatch(c.id, { title: n }); return; }
-  if (t.id === "hx-stop") { const last = c.messages[c.messages.length - 1]; try { await papi("POST", `/hermes/jobs/${last.job}/stop`, {}); t.disabled = true; } catch (err) { alert(err.message); } return; }
+  if (t.id === "hx-stop") { const last = c.messages[c.messages.length - 1]; if (!last.job) return; if (!confirm(`Stop ${AGENT()}? Work done so far stays, the run ends now.`)) return; t.disabled = true; t.lastChild.textContent = "Stopping…"; try { await papi("POST", `/hermes/jobs/${last.job}/stop`, {}); t.disabled = true; } catch (err) { alert(err.message); } return; }
   if (t.id === "hx-ins-save") { const msg = $("#hx-ins-msg"); msg.textContent = "saving to Git…"; if (await folderOp({ op: "update", id: fid, instructions: $("#hx-ins").value })) msg.textContent = "Saved to Git."; paintSide(); return; }
   if (t.dataset.toggle) { S.hx.open[t.dataset.toggle] = !S.hx.open[t.dataset.toggle]; saveOpen(); return paintSide(); }
   if (t.dataset.menuChat) return chatMenu(t, t.dataset.menuChat);
@@ -396,4 +493,7 @@ document.addEventListener("drop", async (e) => {
   if (kind === "chat") return chatPatch(id, { folder: target });
   if (kind === "folder" && id !== target) { if (target && fSub(id).includes(target)) return alert("A folder cannot move into its own subfolder."); if (await folderOp({ op: "update", id, parent: target })) { if (target) { S.hx.open[target] = true; saveOpen(); } paintSide(); } }
 });
-setInterval(() => { if (current === "hermes" && $("#hx") && document.visibilityState === "visible" && !$("#hx-menu")) hxRefreshSide(); }, 20000);
+(function sideLoop() {
+  const busy = S.hx.chats.some((c) => c.running) || S.hermes.some((j) => j.status === "running" || j.status === "queued");
+  setTimeout(() => { if (current === "hermes" && $("#hx") && document.visibilityState === "visible" && !$("#hx-menu")) hxRefreshSide(); sideLoop(); }, busy ? 4000 : 20000);
+})();
