@@ -657,7 +657,7 @@ PAGES.planner = () => {
 function openTask(i) {
   const t = S.todo[i]; if (!t) return;
   const st = STATUS.find((s) => s[0] === t.status);
-  $("#drawer").innerHTML = `<button class="x" aria-label="Close">×</button>
+  $("#drawer").innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button>
     <div class="row" style="gap:6px;margin-bottom:8px">${prioPill(t)}${t.site ? sitePill(t.site) : ""}<span class="pill area">${esc(t.section)}</span><span class="pill">${st[2]} ${esc(st[1])}</span>${dueChip(t)}</div>
     <h1 style="margin:0 0 10px">${t.title}</h1>
     <p style="line-height:1.6">${t.details || '<span class="faint">No details.</span>'}</p>

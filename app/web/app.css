@@ -1,29 +1,22 @@
 /* Infra Command Center — "night chart" design system. SPDX-License-Identifier: Apache-2.0
    A weather-warning service for the house: neutral night-chart ground, hairline seams,
    one loud vocabulary (warning levels 0–3), cold-front blue for actions and selection.
-   Type: Barlow (UI + data, tabular figures), Barlow Semi Condensed (labels), system mono
+   Type: Lato (UI, data and labels, tabular figures), system mono
    for IPs/IDs. No gradients, no glows, no side stripes. */
 
-@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("fonts/barlow-400-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("fonts/barlow-400-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("fonts/barlow-500-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("fonts/barlow-500-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("fonts/barlow-600-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("fonts/barlow-600-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Barlow"; font-weight: 700; font-display: swap; src: url("fonts/barlow-700-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Barlow"; font-weight: 700; font-display: swap; src: url("fonts/barlow-700-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url("fonts/barlow-semi-condensed-500-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url("fonts/barlow-semi-condensed-500-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap; src: url("fonts/barlow-semi-condensed-600-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap; src: url("fonts/barlow-semi-condensed-600-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2C60-2C7F, U+A720-A7FF; }
+
+@font-face { font-family: "Lato"; font-weight: 400; font-display: swap; src: url("fonts/lato-400-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Lato"; font-weight: 400; font-display: swap; src: url("fonts/lato-400-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Lato"; font-weight: 700; font-display: swap; src: url("fonts/lato-700-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Lato"; font-weight: 700; font-display: swap; src: url("fonts/lato-700-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 :root {
   /* warning levels: 0 no warning · 1 be aware · 2 be prepared · 3 take action */
   --l0: #57a663; --l1: #e6bf2c; --l2: #ee8b2b; --l3: #e2483d;
   --ok: var(--l0); --warn: var(--l2); --bad: var(--l3);
   --r: 8px; --r-sm: 5px;
-  --font: "Barlow", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
-  --cond: "Barlow Semi Condensed", "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font: "Lato", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --cond: var(--font);
   --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
   --ease: cubic-bezier(.16, 1, .3, 1);
 }
@@ -55,7 +48,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { font: 14px/1.45 var(--font); font-variant-numeric: tabular-nums; background: var(--bg); color: var(--fg); display: flex; -webkit-font-smoothing: antialiased; }
+body { font: 14px/1.45 var(--font); font-variant-numeric: tabular-nums; background: var(--bg); color: var(--fg); display: flex; }
 ::selection { background: var(--sel); color: var(--fg); }
 * { scrollbar-color: var(--border2) transparent; scrollbar-width: thin; }
 a { color: var(--accent); text-decoration: none; text-underline-offset: 3px; }
@@ -236,8 +229,10 @@ button.primary.sso { width: 100%; justify-content: center; padding: 9px 14px; }
 /* ---------- drawer ---------- */
 .drawer { position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); background: var(--raise); border-left: 1px solid var(--border2); box-shadow: var(--lift); padding: 22px 24px; overflow-y: auto; z-index: 20; animation: drawer-in .22s var(--ease); }
 @keyframes drawer-in { from { transform: translateX(24px); opacity: .4; } }
-.drawer .x { position: absolute; top: 12px; right: 14px; background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); width: 30px; height: 30px; font-size: 20px; line-height: 1; color: var(--muted); }
-.drawer .x:hover { border-color: var(--border); color: var(--fg); }
+.drawer .x { position: absolute; top: 14px; right: 16px; display: inline-flex; align-items: center; gap: 6px; background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 5px 12px; font-size: 13px; font-weight: 700; line-height: 1.2; color: var(--fg); z-index: 1; }
+.drawer .x:hover { background: var(--hover); border-color: var(--muted); }
+.drawer .x::before { content: "✕"; font-size: 12px; color: var(--muted); }
+.drawer > .row:first-of-type, .drawer > h1:first-of-type { padding-right: 96px; }
 .kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 13px; margin: 14px 0; }
 .kv dt { color: var(--faint); font: 500 12.5px/1.45 var(--cond); text-transform: uppercase; letter-spacing: .04em; }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -801,3 +796,13 @@ a.btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: no
 #icc-ver { display: block; font-size: 11.5px; color: var(--faint); padding: 2px 10px 0; text-decoration: none; letter-spacing: .02em; }
 #icc-ver:hover { color: var(--muted); }
 #icc-ver:empty { display: none; }
+
+/* Stop: unmistakable, red, never next to Close */
+button.stop-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #d93a3a; color: #fff; border: 1px solid #d93a3a; border-radius: var(--r-sm); padding: 8px 18px; font-weight: 700; font-size: 14px; letter-spacing: .02em; }
+button.stop-btn:hover { background: #c22f2f; border-color: #c22f2f; }
+button.stop-btn:disabled { opacity: .5; cursor: not-allowed; }
+button.stop-btn .ic-svg { width: 16px; height: 16px; }
+.job-stopbar { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid color-mix(in srgb, #d93a3a 45%, var(--border)); background: color-mix(in srgb, #d93a3a 8%, transparent); border-radius: var(--r); }
+.job-stopbar .faint { font-size: 12.5px; }
+[data-theme="dark"] nav a { color: var(--fg); }
+[data-theme="dark"] nav a i { color: var(--muted); }

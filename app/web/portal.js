@@ -117,7 +117,7 @@ async function logout() { try { await papi("POST", "/logout", {}); } catch (_) {
 function openSettings() {
   const zones = [...new Set(["UTC", S_TZ, ...(Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [])])];
   const theme = document.documentElement.dataset.theme;
-  $("#drawer").innerHTML = `<button class="x" aria-label="Close">×</button>
+  $("#drawer").innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button>
     <div class="row" style="gap:12px;margin-bottom:14px"><button class="av-edit" data-av-pick title="Change profile picture">${avatarHtml(S.me?.user, S.me?.name, S.me?.avatar, "lg")}<span class="av-cam">${icon("edit")}</span></button><div><h1 style="margin:0">${esc(S.me?.name || "")}</h1><div class="muted mono">${esc(S.me?.user || "")} · ${esc({ local: "local account", ldap: "directory account", oidc: "single sign-on" }[S.me?.via] || "")}</div>
       <div class="row av-acts"><button class="ghost sm" data-av-pick>${S.me?.avatar ? "Change picture" : "Add a picture"}</button>${S.me?.avatar ? '<button class="ghost sm" id="av-remove">Remove</button>' : ""}<span class="faint" id="av-msg"></span></div>
       <input type="file" id="av-file" accept="image/jpeg,image/png,image/webp,image/gif" hidden></div></div>
@@ -170,7 +170,7 @@ async function loadHermes() {
 }
 function openActivity() {
   const dr = $("#drawer");
-  dr.innerHTML = `<button class="x" aria-label="Close">×</button><h1 style="margin:0 0 4px">${esc(AGENT())} activity</h1>
+  dr.innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button><h1 style="margin:0 0 4px">${esc(AGENT())} activity</h1>
     <p class="lead">Runs started from ICC (Planner tasks, alarm fixes and chat).</p>
     ${S.hermes.length ? `<ul class="list">${S.hermes.map((j) => `<li data-job="${j.id}" style="cursor:pointer">${dot(j.status === "completed" ? "up" : j.status === "running" || j.status === "queued" ? "warn" : j.status === "cancelled" ? "stopped" : "down")}<div style="flex:1"><b>${esc(j.kind === "chat" ? `Chat · ${j.title}` : j.title)}</b><div class="muted" style="font-size:12.5px">${esc(j.status)} · ${esc(j.user)} · ${ago(j.created)} ago</div>${j.summary ? `<div class="faint" style="font-size:12px">${esc(j.summary.slice(0, 160))}</div>` : ""}</div></li>`).join("")}</ul>` : '<div class="empty">Nothing yet.</div>'}`;
   dr.hidden = false;
@@ -196,21 +196,21 @@ async function openJob(id) {
   if (!S.me) return openLogin(() => openJob(id));
   let j; try { j = await papi("GET", `/hermes/jobs/${id}`); } catch (e) { return alert(e.message); }
   const dr = $("#drawer");
-  dr.innerHTML = `<button class="x" aria-label="Close">×</button>
-    <div class="row" style="gap:6px"><span class="pill" id="job-st">${esc(j.status)}</span><span class="faint">${esc(j.user)} · started ${j.started ? fmtTime(j.started * 1000) : "—"}</span><span class="sp"></span>${j.status === "running" ? '<button class="ghost sm" id="job-stop">${icon("stop")}Stop</button>' : ""}</div>
+  dr.innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button>
+    <div class="row" style="gap:6px"><span class="pill" id="job-st">${esc(j.status)}</span><span class="faint">${esc(j.user)} · started ${j.started ? fmtTime(j.started * 1000) : "—"}</span></div>${["running", "queued"].includes(j.status) ? `<div class="job-stopbar"><button class="stop-btn" id="job-stop">${icon("stop")}Stop the run</button><span class="faint">Ends ${esc(AGENT())}'s work now. Steps already done stay done.</span></div>` : ""}
     <h1 style="margin:8px 0 10px">${esc(j.kind === "chat" ? "Chat" : j.title)}</h1>${j.alarm ? `<p class="muted" style="margin:-4px 0 10px">${esc(j.alarm.why || "")}</p>` : ""}
     <h3>Steps</h3><div class="evlog" id="job-ev"></div>
     <h3 style="margin-top:14px">Result</h3><div class="mdout" id="job-out">${j.output ? mdBlock(j.output) : '<span class="faint">…</span>'}</div>`;
   dr.hidden = false;
   let out = "";
   const evBox = $("#job-ev"), outBox = $("#job-out");
-  const stop = $("#job-stop"); if (stop) stop.onclick = async () => { try { await papi("POST", `/hermes/jobs/${id}/stop`, {}); stop.disabled = true; } catch (e) { alert(e.message); } };
+  const stop = $("#job-stop"); if (stop) stop.onclick = async () => { if (!confirm(`Stop ${AGENT()}? Work done so far stays, the run ends now.`)) return; try { await papi("POST", `/hermes/jobs/${id}/stop`, {}); stop.disabled = true; } catch (e) { alert(e.message); } };
   streamJob(id, (ev) => {
     if (!document.body.contains(evBox)) return;
     if (ev.event === "message.delta") { out += ev.delta || ""; outBox.innerHTML = mdBlock(out); }
     else if (ev.event?.startsWith("run.") && ev.output) { out = ev.output; outBox.innerHTML = mdBlock(out); }
     const l = evLine(ev); if (l) { evBox.insertAdjacentHTML("beforeend", l); evBox.scrollTop = evBox.scrollHeight; }
-  }, (st) => { const e = $("#job-st"); if (e) e.textContent = st || "finished"; $("#job-stop")?.remove(); });
+  }, (st) => { const e = $("#job-st"); if (e) e.textContent = st || "finished"; $(".job-stopbar")?.remove(); });
 }
 
 /* ---------- Planner: task drawer with edit / execute / delete ---------- */
@@ -219,7 +219,7 @@ openTask = function (i) { // eslint-disable-line no-global-assign
   const t = S.todo[i]; if (!t) return;
   const st = STATUS.find((s) => s[0] === t.status) || STATUS[0];
   const running = S.hermes.find((j) => j.kind === "task" && j.task && j.task.title === t.rawTitle && (j.status === "running" || j.status === "queued"));
-  $("#drawer").innerHTML = `<button class="x" aria-label="Close">×</button>
+  $("#drawer").innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button>
     <div class="row" style="gap:6px;margin-bottom:8px">${prioPill(t)}${t.site ? sitePill(t.site) : ""}<span class="pill area">${esc(t.section)}</span><span class="pill">${st[2]} ${esc(st[1])}</span>${dueChip(t)}</div>
     <h1 style="margin:0 0 10px">${t.title}</h1>
     <p style="line-height:1.6">${t.details || '<span class="faint">No details.</span>'}</p>
@@ -269,13 +269,13 @@ function bindForm(onSubmit) {
   };
 }
 function editTask(t) {
-  $("#drawer").innerHTML = `<button class="x" aria-label="Close">×</button><h1 style="margin:0 0 12px">Edit task</h1>${taskForm(t, false)}`;
+  $("#drawer").innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button><h1 style="margin:0 0 12px">Edit task</h1>${taskForm(t, false)}`;
   $("#drawer").hidden = false;
   bindForm((d) => papi("POST", `/todo/${t.i}`, { ...d, expectTitle: t.rawTitle }));
 }
 function newTask() {
   const sec = S.f.area !== "all" ? S.f.area : undefined;
-  $("#drawer").innerHTML = `<button class="x" aria-label="Close">×</button><h1 style="margin:0 0 12px">New task</h1>${taskForm({ section: sec, status: "backlog", prio: "P2", owner: AGENT() }, true)}`;
+  $("#drawer").innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button><h1 style="margin:0 0 12px">New task</h1>${taskForm({ section: sec, status: "backlog", prio: "P2", owner: AGENT() }, true)}`;
   $("#drawer").hidden = false;
   bindForm((d) => papi("POST", "/todo", d));
 }

@@ -108,7 +108,7 @@ function composer(ph) {
   const busy = (hxR().c || S.hx.chat?.id === "_new") && LIVE(last);
   const down = S.hHealth && !S.hHealth.ok;
   return `<form id="hx-form" class="hx-composer"><textarea id="hx-in" rows="1" placeholder="${esc(ph)}">${esc(S.hx.draft)}</textarea>
-    ${busy ? `<button type="button" class="ghost" id="hx-stop" ${last.job ? "" : "disabled"}>${icon("stop")}Stop</button>` : `<button class="primary" type="submit" id="hx-send" ${down ? "disabled" : ""} aria-label="Send">${icon("send")}</button>`}</form>
+    ${busy ? `<button type="button" class="stop-btn" id="hx-stop" ${last.job ? "" : "disabled"} title="Stop ${esc(AGENT())}">${icon("stop")}Stop</button>` : `<button class="primary" type="submit" id="hx-send" ${down ? "disabled" : ""} aria-label="Send">${icon("send")}</button>`}</form>
     <div class="hx-foot faint" id="hx-foot">Enter to send · Shift+Enter new line · ${esc(AGENT())} has full infrastructure access; config changes are committed to Git under your name.</div>`;
 }
 function crumbs(fid) {

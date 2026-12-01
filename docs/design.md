@@ -22,7 +22,7 @@
 
 ## Typography
 
-**UI font:** Barlow (self-hosted, 400–700), tabular figures everywhere. **Label font:** Barlow Semi Condensed 500/600 for table heads, stat labels, chips, form labels, column heads (uppercase, +0.05em). **Data mono:** system monospace for IPs, IDs, code only.
+**UI font:** Lato (self-hosted, 400 and 700, the Rancher UI font: wide and easy to read), tabular figures everywhere; labels use the same font (uppercase, +0.05em). **Data mono:** system monospace for IPs, IDs, code only.
 
 ### Hierarchy
 - **Headline** (600, 22px, 1.2): page title in the page header.

@@ -38,7 +38,7 @@ open http://localhost:8080/   # sign in as admin
 ### Kubernetes (Helm)
 
 ```bash
-helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.4.3-alpha \
+helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.4.4-alpha \
   -n icc --create-namespace \
   --set ingress.enabled=true --set ingress.host=icc.example.com
 kubectl -n icc get secret icc-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
@@ -63,6 +63,6 @@ Both start with an **example configuration** (ACME Ltd, 2 sites) in a local Git 
 
 ## License
 
-[Apache License 2.0](LICENSE). Bundled third-party assets are listed in [NOTICE](NOTICE): Barlow fonts (SIL OFL 1.1) and service icons from homarr-labs/dashboard-icons (Apache-2.0).
+[Apache License 2.0](LICENSE). Bundled third-party assets are listed in [NOTICE](NOTICE): Lato fonts (SIL OFL 1.1) and service icons from homarr-labs/dashboard-icons (Apache-2.0).
 
 ICC was extracted from a production home-lab portal. Hermes Agent is a separate project by Nous Research (MIT).

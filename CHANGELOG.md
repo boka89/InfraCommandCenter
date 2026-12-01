@@ -2,6 +2,16 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.4-alpha] — 2026-12-01
+
+### Changed
+- UI font is now Lato (the Rancher UI font), wider and easier to read; labels use it too. Text is no longer thinned by forced antialiasing, and menu items are full white in the dark theme. Barlow is no longer bundled.
+- Drawers have a labelled **Close** button (top right) instead of a small ×.
+- **Stop** is a big red button: in a Hermes run log it sits in its own bar under the header ("Stop the run"), far from Close, and asks for confirmation; the Stop button in the chat composer is red too.
+
+### Fixed
+- The run log showed `${icon("stop")}Stop` as text instead of a Stop button.
+
 ## [0.4.3-alpha] — 2026-12-01
 
 ### Changed

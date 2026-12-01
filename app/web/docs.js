@@ -112,7 +112,7 @@
     if (el.querySelector("pre.mermaid:not([data-processed])")) {
       try {
         const m = await loadMermaid();
-        m.initialize({ startOnLoad: false, securityLevel: "strict", theme: document.documentElement.dataset.theme === "dark" ? "dark" : "default", fontFamily: "Barlow, system-ui, sans-serif" });
+        m.initialize({ startOnLoad: false, securityLevel: "strict", theme: document.documentElement.dataset.theme === "dark" ? "dark" : "default", fontFamily: "Lato, system-ui, sans-serif" });
         await m.run({ nodes: el.querySelectorAll("pre.mermaid:not([data-processed])") });
       } catch (e) { console.warn("mermaid", e); }
     }
