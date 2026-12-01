@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.3-alpha] — 2026-12-01
+
+### Changed
+- Dark theme restyled in a Rancher-like graphite palette: one flat neutral ground (#212429) with hairline borders, darker table heads, a pale-blue active menu item with dark text, periwinkle links (#90b7fd), a stronger blue primary button and blue usage bars. The light theme is unchanged.
+
 ## [0.4.2-alpha] — 2026-12-01
 
 ### Added

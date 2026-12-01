@@ -7,13 +7,13 @@
 ## Colors
 
 ### Primary
-- **Cold-Front Blue** (#6aa5ec text / #2f6fc0 fill): links, the primary button, the active nav item's icon, selection (#1c3350), focus rings, the timeline markers, Planner progress. Never used for status.
+- **Periwinkle** (#90b7fd text / #2b5fd9 fill): links, the primary button, focus rings, usage bars, the timeline markers, Planner progress. Never used for status. The active nav item is a pale-blue block (#9db7ef) with dark ink (#141618); selections and on-states use **Slate Blue** (#3c465d).
 
 ### Warning ramp (status only)
 - **Level 0 Green** (#57a663), **Level 1 Yellow** (#e6bf2c), **Level 2 Orange** (#ee8b2b), **Level 3 Red** (#e2483d). Chips are solid with dark ink (red with white). Text uses lifted inks on dark (#7fc48a, #f0d260, #f5a55a, #f07a70) and darkened inks on light. Tiles at level 1–3 take an 11–13% wash and a 45–50% border of the level colour.
 
 ### Neutral
-- **Night Ground** (#0d141b) page; **Night Rail** (#0a1016) sidebar and board columns; **Chart Surface** (#131c25) cards; **Chart Surface 2** (#18232e) inputs, chips; **Raised Sheet** (#1c2834) drawers and popovers; **Hairline** (#233141) / **Strong Hairline** (#2e3e50) seams; **Frost** (#e6ecf2) text, **Mist** (#a6b3c0) secondary, **Haze** (#8392a1) tertiary.
+- Dark theme ("graphite", Rancher-like): one flat **Graphite** ground (#212429) for page, sidebar and cards, separated only by **Hairlines** (#313842 / strong #3e4552); **Table head** (#171a1f); **Graphite 2** (#2a2d33) inputs, chips, drawers and popovers; text #f1f1f3 / muted #b6b6c2 / faint #8f9099. (Earlier "night chart" values: ground #0d141b, rail #0a1016, surface #131c25, hairline #233141 / **Strong Hairline** (#2e3e50) seams; **Frost** (#e6ecf2) text, **Mist** (#a6b3c0) secondary, **Haze** (#8392a1) tertiary.
 - Day chart (light theme): ground #f3f5f7, surface #fff, text #14202b, accent #2463b4.
 
 ### Named Rules

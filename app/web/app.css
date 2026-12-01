@@ -27,15 +27,23 @@
   --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
   --ease: cubic-bezier(.16, 1, .3, 1);
 }
-[data-theme="dark"] { /* night chart */
+[data-theme="dark"] { /* graphite (Rancher-like): flat neutral ground, hairlines, slate-blue selection, periwinkle links */
   color-scheme: dark;
-  --bg: #0d141b; --bg2: #0a1016; --surface: #131c25; --surface2: #18232e; --raise: #1c2834;
-  --fg: #e6ecf2; --muted: #a6b3c0; --faint: #8392a1; --idle: #6b7a89; --unk: #8a99a8;
-  --border: #233141; --border2: #2e3e50; --hover: #1a2836; --sel: #1c3350;
-  --accent: #6aa5ec; --accent-ink: #fff; --accent-bg: #2f6fc0; --accent-bg2: #2a63ad;
-  --code: #0f1820; --shadow: none; --lift: 0 10px 30px rgba(0, 0, 0, .45);
-  --l1-ink: #f0d260; --l2-ink: #f5a55a; --l3-ink: #f07a70; --l0-ink: #7fc48a;
+  --bg: #212429; --bg2: #212429; --surface: #212429; --surface2: #2a2d33; --raise: #2a2d33;
+  --fg: #f1f1f3; --muted: #b6b6c2; --faint: #8f9099; --idle: #6c6d75; --unk: #8f9099;
+  --border: #313842; --border2: #3e4552; --hover: #2a2f38; --sel: #3c465d;
+  --accent: #90b7fd; --accent-ink: #fff; --accent-bg: #2b5fd9; --accent-bg2: #3a6ce6;
+  --code: #171a1f; --shadow: none; --lift: 0 10px 30px rgba(0, 0, 0, .5);
+  --l1-ink: #f0d260; --l2-ink: #f5a55a; --l3-ink: #f07a70; --l0-ink: #3fbf6f;
+  --nav-on: #9db7ef; --nav-on-ink: #141618; --thead: #171a1f;
 }
+[data-theme="dark"] nav a.active, [data-theme="dark"] nav a.active i { background: var(--nav-on); color: var(--nav-on-ink); }
+[data-theme="dark"] nav a.active .badge, [data-theme="dark"] nav a.active b { color: var(--nav-on-ink); }
+[data-theme="dark"] .tbl th { background: var(--thead); color: var(--fg); }
+[data-theme="dark"] .pill.ok { background: #1e2e2b; border-color: transparent; }
+[data-theme="dark"] .tabs a.on { color: var(--fg); border-bottom-color: var(--accent); }
+[data-theme="dark"] .bar > i { background: #295dda; }
+[data-theme="dark"] .bar.w > i { background: var(--l2); } [data-theme="dark"] .bar.b > i { background: var(--l3); }
 [data-theme="light"] { /* day chart */
   color-scheme: light;
   --bg: #f3f5f7; --bg2: #e9edf1; --surface: #ffffff; --surface2: #f6f8fa; --raise: #ffffff;
