@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.3.5-alpha] — 2026-12-01
+
+### Changed
+- New **Inventory** menu item with everything inventory related: Devices (hosts, VMs, devices), Services, Topology and Networks (IPAM). Design now holds the site structure and the configuration files (Sites, Config).
+
 ## [0.3.4-alpha] — 2026-12-01
 
 ### Added

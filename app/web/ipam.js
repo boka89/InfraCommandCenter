@@ -1,4 +1,4 @@
-/* ICC — Design › Networks: IPAM (VLAN map, DHCP scopes and usage, leases) from networks.yaml in Git plus the live
+/* ICC — Inventory › Networks: IPAM (VLAN map, DHCP scopes and usage, leases) from networks.yaml in Git plus the live
    state of the UniFi controllers. Drift can be pushed to UniFi (Git -> controller) or adopted into Git. */
 "use strict";
 

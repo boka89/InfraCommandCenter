@@ -1,7 +1,7 @@
 # =============================================================================
 # Networks (IPAM): VLANs, subnets, DHCP scopes and reservations — the plan in Git.
 # ICC reads the live state from the UniFi controllers (networks, clients, fixed IPs) and shows
-# differences as drift on Design › Networks. Drift can be pushed to UniFi (controllers with
+# differences as drift on Inventory › Networks. Drift can be pushed to UniFi (controllers with
 # write: true) or adopted into this file. Nothing is ever deleted on a controller.
 #
 # Controller credentials come from environment variables whose names start with ICC_UNIFI_

@@ -90,7 +90,7 @@ Icons for `logo:` are files in `app/web/icons/` or in the repository's `icons/` 
 
 ## Networks (IPAM) {#networks}
 
-`networks.yaml` (override the path with `ICC_NETWORKS_FILE`) is the IP plan: VLANs, subnets, DHCP scopes and DHCP reservations, plus the UniFi controllers that run them. It is shown on **Design › Networks**:
+`networks.yaml` (override the path with `ICC_NETWORKS_FILE`) is the IP plan: VLANs, subnets, DHCP scopes and DHCP reservations, plus the UniFi controllers that run them. It is shown on **Inventory › Networks**:
 
 - **VLAN map** per site: VLAN, subnet, gateway, DHCP scope, scope usage (online dynamic leases / pool size) and address usage (leases + reservations + inventory addresses + gateway / usable hosts).
 - **Lease list** per network (click a row): IP, name, hostname, MAC, uplink device and port, and type: *dynamic* (from the pool), *reserved* (fixed IP) or *static* (outside the pool, or documented in the inventory). Inventory nodes are matched by IP and linked.

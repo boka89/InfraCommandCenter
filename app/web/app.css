@@ -612,7 +612,7 @@ button.hx-title:hover { border-color: var(--border2); }
 .dcontent .tabbed-set > input:nth-child(10):checked ~ .tabbed-labels > label:nth-child(10) { color: var(--accent); border-bottom-color: var(--accent); }
 .dcontent .tabbed-set > input:nth-child(10):checked ~ .tabbed-content > .tabbed-block:nth-child(10) { display: block; }
 
-/* Design › Networks (IPAM) */
+/* Inventory › Networks (IPAM) */
 .ip-ctrl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
 .ip-ctrl .pill { display: inline-flex; gap: 6px; align-items: center; }
 .ip-map { margin-bottom: 14px; }

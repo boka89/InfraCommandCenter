@@ -744,9 +744,10 @@ PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
 PAGES.config = () => (window.configPage ? window.configPage() : "");
 PAGES.networks = () => (window.networksPage ? window.networksPage() : "");
 PAGES.activity = (p) => (window.activityPage ? window.activityPage(p) : "");
-/* menu groups: Design = sites/inventory/topology/networks/services/config, Monitor = dashboards/kubernetes/alarms, Changelog = changes/admin activity */
+/* menu groups: Inventory = devices/services/topology/networks, Design = sites/config, Monitor = dashboards/kubernetes/alarms, Changelog = changes/admin activity */
 const GROUPS = {
-  design: [["sites", "Sites"], ["inventory", "Inventory"], ["topology", "Topology"], ["networks", "Networks"], ["services", "Services"], ["config", "Config"]],
+  assets: [["inventory", "Devices"], ["services", "Services"], ["topology", "Topology"], ["networks", "Networks"]],
+  design: [["sites", "Sites"], ["config", "Config"]],
   monitor: [["monitoring", "Dashboards"], ["k8s", "Kubernetes"], ["alarms", "Alarms"]],
   changelog: [["changelog", "Changes"], ["activity", "Admin activity"]],
 };
