@@ -8,9 +8,9 @@
 
 ## What it does
 
-- **Overview**: a warning level (0–3) for every site and building, with capacity, Kubernetes state, recent changes and the top Planner tasks.
-- **Design**: sites (region › site › building › floor), inventory (hosts, VMs, devices), topology, services, and every config file with its Git history.
-- **Monitor**: live health from probes and metrics (Proxmox, Kubernetes, ArgoCD, Longhorn, Windows), embedded Grafana dashboards and alarms. Every alarm has a **Check & fix** button that hands it to the AI.
+- **Overview**: an incident priority (P1/P2/P3) for every site and building, with capacity, Kubernetes state, recent changes and the top Planner tasks. **Alarms** lists everything down or degraded; every alarm has a **Check & fix** button that hands it to the AI, and the header badge opens it.
+- **Design**: sites (region › site › building › floor) and every config file with its Git history.
+- **Inventory**: what exists and how it is doing: devices (hosts, VMs, appliances), services, Kubernetes and GitOps, topology, networks (IPAM) and Grafana dashboards, with live health from probes and metrics (Proxmox, Kubernetes, ArgoCD, Longhorn, Windows). Every device and service has its own page: Details, Metrics, Alarms (with the AI's fixes), Changes and Docs.
 - **Planner**: a task board stored as Markdown in Git, with **Execute with Hermes** on every task.
 - **Changelog**: what changed and when, plus an admin activity log of who changed, ran or signed in to what.
 - **Docs**: your documentation as Markdown in the same Git repository: page tree, full-text search, Mermaid diagrams, edit in place (every save is a commit).
@@ -38,7 +38,7 @@ open http://localhost:8080/   # sign in as admin
 ### Kubernetes (Helm)
 
 ```bash
-helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.3.5-alpha \
+helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.4.0-alpha \
   -n icc --create-namespace \
   --set ingress.enabled=true --set ingress.host=icc.example.com
 kubectl -n icc get secret icc-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo

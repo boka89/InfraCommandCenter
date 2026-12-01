@@ -166,7 +166,7 @@ async function loadHermes() {
   if (window.hxTitle) window.hxTitle();
   if (current === "hermes" && beforeIn !== JSON.stringify(S.hermes.map((x) => [x.id, x.status, !!x.input])) && window.hxStatusChanged) window.hxStatusChanged();
   else if (window.hxTick) window.hxTick(); // keeps "working · n min" current
-  if (current === "alarms" && before !== JSON.stringify(S.hermes.map((x) => [x.id, x.status])) && $("#drawer").hidden) render();
+  if (["alarms", "item"].includes(current) && before !== JSON.stringify(S.hermes.map((x) => [x.id, x.status])) && $("#drawer").hidden) render();
 }
 function openActivity() {
   const dr = $("#drawer");

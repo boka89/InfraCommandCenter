@@ -2,6 +2,16 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.0-alpha] — 2026-12-01
+
+### Changed
+- Menu: Overview · Design · Inventory · Planner · Changelog · Docs · Hermes. Monitor is merged into Inventory and Overview.
+- **Overview** has two tabs: Overview and **Alarms**. The incident badge in the header opens Alarms (no drawer any more).
+- **Inventory** shows what exists and how it is doing: Devices · Services · Kubernetes · Topology · Networks · Dashboards. Device rows and service cards show their incident priority.
+- **One page per device and service** (`#/item?id=…`, replaces the side drawer): **Details** (inventory data, relations, live CPU/RAM/disk), **Metrics** (CPU, memory, disk, reachability and response time over 1 h / 6 h / 24 h / 7 d, link to Grafana), **Alarms** (open alarms with Check & fix, and the AI's earlier fix runs with their result), **Changes** (changelog entries naming the item) and **Docs** (the linked documentation section, inline).
+- Service cards open the service page; the external link icon opens the service itself.
+- Old links (`#/assets`, `#/monitor`, `#/inventory`) redirect to the new places.
+
 ## [0.3.5-alpha] — 2026-12-01
 
 ### Changed

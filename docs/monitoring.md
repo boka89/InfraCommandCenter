@@ -63,7 +63,7 @@ to serve Grafana on its own hostname instead. Moving an existing Grafana: copy i
 **Bring your own**: set `monitoring.grafanaUrl` (`ICC_GRAFANA_URL`) so the CSP allows the iframe.
 
 Either way, under `grafana:` in `inventory.yaml`, list public (login-free) dashboards per site to embed them on
-Monitor › Dashboards, other dashboards to link, and per-node deep links (`nodeLinks`).
+Inventory › Dashboards, other dashboards to link, and per-node deep links (`nodeLinks`).
 
 ## Moving history from another VictoriaMetrics / Prometheus
 

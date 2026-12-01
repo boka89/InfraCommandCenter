@@ -393,7 +393,7 @@ PAGES.overview = () => {
     return `<div class="wtile l${lv}">
       <div class="wt-head"><span class="swatch" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b><span class="faint">${esc(s.title)}</span><span class="sp"></span>${lvlChip(lv) || '<span class="lvl l0">All OK</span>'}</div>
       <div class="wt-why">${worst ? `${esc(worst.name)} — ${esc(worst.why)}${sal.length > 1 ? ` <span class="faint">+${sal.length - 1} more</span>` : ""}` : esc(s.summary)}</div>
-      <div class="wt-nums"><span><b>${a.up}</b>/${ns.length} nodes up</span><span><b>${b.up}</b>/${ss.length} services up</span>${a.stopped ? `<span><b>${a.stopped}</b> stopped</span>` : ""}<span class="sp"></span><a href="#/inventory?site=${s.id}">Inventory</a><a href="#/services?site=${s.id}">Services</a></div>
+      <div class="wt-nums"><span><b>${a.up}</b>/${ns.length} nodes up</span><span><b>${b.up}</b>/${ss.length} services up</span>${a.stopped ? `<span><b>${a.stopped}</b> stopped</span>` : ""}<span class="sp"></span><a href="#/devices?site=${s.id}">Devices</a><a href="#/services?site=${s.id}">Services</a></div>
       ${(s.buildings || []).length ? `<div class="wt-blds">${blds}</div>` : ""}
     </div>`;
   };
@@ -465,9 +465,10 @@ PAGES.inventory = (params) => {
   const types = (inv.typeOrder || Object.keys(inv.types)).filter((t) => inv.nodes.some((n) => n.type === t));
   const d = drift();
   const parentName = (id) => (inv.nodes.find((n) => n.id === id) || {}).name || "";
-  const rowHtml = ({ n, st, live }) => `<tr data-node="${esc(n.id)}">
+  const AL = Object.fromEntries(alerts().filter((a) => a.id).map((a) => [a.id, alertLevel(a)]));
+  const rowHtml = ({ n, st, live }) => `<tr data-node="${esc(n.id)}" style="cursor:pointer">
       <td>${dot(st.s, st.why.join(", ") || st.s)}</td>
-      <td><div class="nmcell">${logoImg(n.logo, "lg sm")}<div><b>${esc(n.name)}</b>${n.inferred ? ' <span class="pill" title="not confirmed from inside the host">inferred</span>' : ""}<div class="sub">${esc(n.os || "")}</div></div></div></td>
+      <td><div class="nmcell">${logoImg(n.logo, "lg sm")}<div><b>${esc(n.name)}</b>${AL[n.id] ? " " + lvlChip(AL[n.id], "") : ""}${n.inferred ? ' <span class="pill" title="not confirmed from inside the host">inferred</span>' : ""}<div class="sub">${esc(n.os || "")}</div></div></div></td>
       <td>${sitePill(n.site)}</td>
       <td class="mono">${esc(n.ip || "—")}</td><td>${esc(n.role || "")}</td><td class="sub">${esc(parentName(n.parent))}</td>
       <td class="num">${live.cpu != null ? pct(live.cpu) + bar(live.cpu) : "—"}</td>
@@ -509,11 +510,11 @@ PAGES.services = (params) => {
   const list = inv.services.filter((x) => (f.site === "all" || x.site === f.site) && (!q || [x.name, x.desc, x.url, x.category].join(" ").toLowerCase().includes(q)));
   const card = (x) => {
     const st = svcStatus(x), d = byProbe("probeDur", x.id), tls = byProbe("probeTls", x.id), code = byProbe("probeCode", x.id), a = x.argocd ? argo(x.argocd) : null;
-    const tag = x.url ? "a" : "div";
-    return `<${tag} class="svc" ${x.url ? `href="${esc(x.url)}" target="_blank" rel="noopener"` : ""}>
+    const tag = "div", lv = levelOf(alerts().filter((al) => al.id === x.id));
+    return `<${tag} class="svc" data-node="${esc(x.id)}" style="cursor:pointer" title="Details, metrics, alarms, changes and docs">${x.url ? `<a class="svc-open" href="${esc(x.url)}" target="_blank" rel="noopener" title="Open ${esc(x.url)}">${icon("external", "xs")}</a>` : ""}
       ${dot(st.s, st.why.join(", ") || st.s)}
       <div class="ic">${x.logo ? logoImg(x.logo, "lg", x.name) : esc(x.icon || "•")}</div>
-      <div class="bd"><div class="nm">${esc(x.name)}</div><div class="ds">${esc(x.desc || "")}</div>
+      <div class="bd"><div class="nm">${esc(x.name)}${lv ? " " + lvlChip(lv, "") : ""}</div><div class="ds">${esc(x.desc || "")}</div>
       <div class="mt">${sitePill(x.site)}${d != null && st.s !== "down" ? `<span class="pill">${ms(d)}</span>` : ""}${code ? `<span class="pill">HTTP ${code}</span>` : ""}${x.tls === "self-signed" ? '<span class="pill" title="appliance certificate, expiry not monitored">self-signed</span>' : tls != null && tls > 0 ? `<span class="pill ${tls < 14 * 86400 ? "warn" : ""}">TLS ${Math.floor(tls / 86400)}d</span>` : ""}${a ? `<span class="pill ${a.health === "Healthy" && a.sync === "Synced" ? "ok" : "warn"}" title="ArgoCD ${esc(a.sync)}/${esc(a.health)}">⎈ ${esc(a.name)}</span>` : ""}${st.why.length ? `<span class="pill bad">${esc(st.why.join(", "))}</span>` : ""}</div></div></${tag}>`;
   };
   return `${(() => { const c = counts(inv.services, svcStatus); const lat = inv.services.map((x) => byProbe("probeDur", x.id)).filter((v) => v != null); const tlsWarn = inv.services.filter((x) => { const t = byProbe("probeTls", x.id); return t != null && t < 14 * 86400 && x.tls !== "self-signed"; }).length;
@@ -552,7 +553,7 @@ PAGES.monitoring = () => {
 
 PAGES.k8s = () => {
   const ks = k8sSite(), K = ICC().kubernetes || {}, L = ICC().links || {};
-  if (ks && !inSiteStrict(ks)) return hero("Kubernetes &amp; GitOps", `There is no Kubernetes cluster at ${esc(siteName(S.site))}.`, []) + `<div class="card"><div class="empty">Nothing to show for this scope. <a href="#" data-site="${esc(ks)}">Switch to ${esc(siteName(ks))}</a> or <a href="#/inventory">see the inventory</a>.</div></div>`;
+  if (ks && !inSiteStrict(ks)) return hero("Kubernetes &amp; GitOps", `There is no Kubernetes cluster at ${esc(siteName(S.site))}.`, []) + `<div class="card"><div class="empty">Nothing to show for this scope. <a href="#" data-site="${esc(ks)}">Switch to ${esc(siteName(ks))}</a> or <a href="#/devices">see the devices</a>.</div></div>`;
   if (!(S.m.k8sReady || []).length && !(S.m.argo || []).length && !(S.m.lh || []).length) return hero("Kubernetes &amp; GitOps", "No Kubernetes metrics yet.", []) + `<div class="card"><div class="empty">ICC reads kube-state-metrics, node-exporter, ArgoCD and Longhorn metrics from the metrics backend. Scrape them (see docs/monitoring.md) and mark your cluster nodes with <code>k8s: &lt;node name&gt;</code> in inventory.yaml.</div></div>`;
   const nodes = S.inv.nodes.filter((n) => n.k8s);
   const apps = (S.m.argo || []).map((a) => argo(a.metric.name)).sort((a, b) => a.name.localeCompare(b.name));
@@ -678,55 +679,6 @@ PAGES.changelog = () => {
 };
 
 /* ---------------- drawer ---------------- */
-async function openNode(id) {
-  const I = S.invAll || S.inv;
-  const n = I.nodes.find((x) => x.id === id); if (!n) return;
-  const st = nodeStatus(n), live = nodeLive(n), dr = $("#drawer");
-  const parent = I.nodes.find((x) => x.id === n.parent);
-  const children = I.nodes.filter((x) => x.parent === n.id);
-  const svcs = I.services.filter((x) => x.runs_on === n.id);
-  const G = S.inv.grafana || {}, NL = G.nodeLinks || {};
-  const tpl = (k) => (NL[k] && G.url ? G.url.replace(/\/$/, "") + NL[k].replace(/\{(\w+)\}/g, (_, f) => encodeURIComponent(n[f] || "")) : null);
-  const gLink = (n.win && tpl("win")) || (n.k8s && tpl("k8s")) || (n.pve && tpl("pve")) || null;
-  dr.innerHTML = `<button class="x" aria-label="Close">×</button>
-    <div class="row">${logoImg(n.logo, "lg md")}${dot(st.s)}<h1 style="margin:0">${esc(n.name)}</h1></div>
-    <div class="row" style="margin-top:6px">${sitePill(n.site)}<span class="pill">${esc(typeName(n.type))}</span>${n.inferred ? '<span class="pill">inferred</span>' : ""}${n.expect === "stopped" ? '<span class="pill idle">expected stopped</span>' : ""}</div>
-    ${st.why.length ? `<div class="banner" style="margin-top:12px">${esc(st.why.join(" · "))}</div>` : ""}
-    <dl class="kv">
-      <dt>Role</dt><dd>${esc(n.role || "—")}</dd><dt>OS / model</dt><dd>${esc(n.os || "—")}</dd>
-      <dt>IP</dt><dd class="mono">${esc(n.ip || "—")}</dd>${n.url ? `<dt>Web UI</dt><dd><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.url)}</a></dd>` : ""}
-      <dt>Runs on</dt><dd>${parent ? `<a href="#" data-node="${esc(parent.id)}">${esc(parent.name)}</a>` : "—"}</dd>
-      ${children.length ? `<dt>Hosts</dt><dd>${children.map((c) => `<a href="#" data-node="${esc(c.id)}">${esc(c.name)}</a>`).join(", ")}</dd>` : ""}
-      ${svcs.length ? `<dt>Services</dt><dd>${svcs.map((s) => s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>` : esc(s.name)).join(", ")}</dd>` : ""}
-      <dt>Probe</dt><dd>${esc(n.probe || "none")}${byProbe("probeDur", n.id) != null ? ` · ${ms(byProbe("probeDur", n.id))}` : ""}</dd>
-      ${n.pve ? `<dt>Proxmox</dt><dd class="mono">${esc(n.pve)}</dd>` : ""}
-      ${live.uptime ? `<dt>Uptime</dt><dd>${dur(live.uptime)}</dd>` : ""}
-      ${live.memMax ? `<dt>Memory</dt><dd>${gib(live.memB)} / ${gib(live.memMax)}</dd>` : ""}
-      ${n.notes ? `<dt>Notes</dt><dd>${esc(n.notes)}</dd>` : ""}
-    </dl>
-    <div class="row">${docLink(n.docs, "Documentation")}${gLink ? `<a href="${esc(gLink)}" target="_blank" rel="noopener">Grafana${icon("external", "xs")}</a>` : ""}</div>
-    <div id="charts" style="margin-top:18px"></div>`;
-  dr.hidden = false;
-  const cpuQ = n.win ? `1 - avg(rate(windows_cpu_time_seconds_total{mode="idle",hostname="${n.win}"}[5m]))` : n.k8s ? `1 - avg(rate(node_cpu_seconds_total{mode="idle",node="${n.k8s}"}[5m]))` : n.pve ? `pve_cpu_usage_ratio{id="${n.pve}"}` : null;
-  const memQ = n.win ? `1 - windows_memory_available_bytes{hostname="${n.win}"} / windows_memory_physical_total_bytes{hostname="${n.win}"}` : n.k8s ? `1 - avg(node_memory_MemAvailable_bytes{node="${n.k8s}"} / node_memory_MemTotal_bytes{node="${n.k8s}"})` : n.pve ? `pve_memory_usage_bytes{id="${n.pve}"} / pve_memory_size_bytes{id="${n.pve}"}` : null;
-  const prQ = n.probe && n.probe !== "none" ? `probe_duration_seconds{probe_id="${n.id}"}` : null;
-  const box = $("#charts");
-  const parts = [];
-  if (cpuQ) parts.push(["CPU · 6 h", promr(cpuQ), "#818cf8", 1]);
-  if (memQ) parts.push(["Memory · 6 h", promr(memQ), "#14b8a6", 1]);
-  if (prQ) parts.push(["Probe latency · 6 h", promr(prQ), "#f59e0b", 0]);
-  if (!parts.length) { box.innerHTML = '<div class="faint">No time series for this item.</div>'; return; }
-  const res = await Promise.all(parts.map((p) => p[1]));
-  box.innerHTML = parts.map((p, i) => `<h3>${p[0]}</h3>${spark(res[i], p[2], p[3])}`).join("");
-}
-function openAttention() {
-  const al = alerts(), dr = $("#drawer");
-  dr.innerHTML = `<button class="x" aria-label="Close">×</button>
-    <h1 style="margin:0 0 4px">Alarms</h1><p class="lead">${incSummary(al)}</p>
-    ${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row"><b ${a.kind === "node" ? `data-node="${esc(a.id)}" style="cursor:pointer"` : ""}>${esc(a.name)}</b>${sitePill(a.site)}<span class="sp"></span>${lvlChip(alertLevel(a)) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}</div>${a.kind === "svc" ? (() => { const x = S.inv.services.find((s) => s.id === a.id); return x && x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url)} ${icon("external")}</a>` : ""; })() : ""}</div></li>`).join("")}</ul>` : `<div class="alert-ok">${dot("up")} All OK.</div>`}
-    <p class="faint" style="margin-top:18px;font-size:12px">Sources: blackbox probes, Proxmox, Kubernetes, ArgoCD, Longhorn, windows_exporter. Updated ${S.updated ? fmtTime(S.updated) : "—"}.</p>`;
-  dr.hidden = false;
-}
 const incSummary = (al) => {
   const inc = incidents(al), info = al.length - inc.length;
   if (!al.length) return "No incidents — everything monitored is healthy.";
@@ -735,8 +687,8 @@ const incSummary = (al) => {
 PAGES.alarms = () => {
   const al = alerts(), lv = levelOf(al), n = (r) => al.filter((a) => alertLevel(a) === r).length;
   return `${hero("Alarms", `Everything monitored that is down or degraded right now, highest priority first. ${incSummary(al)}`, [[lv ? PNAME[lv] : "—", "highest priority"], [n(3), "P1 critical"], [n(2), "P2 high"], [n(1), "P3 low"], [n(0), "no priority"]])}
-  <div class="card">${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row"><b ${a.kind === "node" ? `data-node="${esc(a.id)}" style="cursor:pointer"` : ""}>${esc(a.name)}</b>${sitePill(a.site)}<span class="sp"></span>${lvlChip(alertLevel(a)) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}</div></div></li>`).join("")}</ul>` : '<div class="empty">No incidents — everything monitored is healthy.</div>'}
-  <p class="faint" style="margin:12px 0 0;font-size:12px">P1 critical: act now (outage) · P2 high: act today (something down, redundancy lost) · P3 low: plan a fix (degraded). Set <code>priority: P1 | P2 | P3 | none</code> on an inventory item to override.</p></div>`;
+  <div class="card">${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row">${a.id ? `<a href="#/item?id=${encodeURIComponent(a.id)}&t=alarms"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`}${sitePill(a.site)}<span class="sp"></span>${lvlChip(alertLevel(a)) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}</div></div></li>`).join("")}</ul>` : '<div class="empty">No incidents — everything monitored is healthy.</div>'}
+  <p class="faint" style="margin:12px 0 0;font-size:12px">${esc(AGENT())}'s diagnosis, fix and result for every <b>Check &amp; fix</b> are in <a href="#/hermes?f=alarms">Hermes › Alarms</a>. P1 critical: act now (outage) · P2 high: act today (something down, redundancy lost) · P3 low: plan a fix (degraded). Set <code>priority: P1 | P2 | P3 | none</code> on an inventory item to override.</p></div>`;
 };
 const _invRaw = PAGES.inventory;
 PAGES.topology = (p) => { S.f.view = "tree"; return _invRaw(p); };
@@ -744,23 +696,26 @@ PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
 PAGES.config = () => (window.configPage ? window.configPage() : "");
 PAGES.networks = () => (window.networksPage ? window.networksPage() : "");
 PAGES.activity = (p) => (window.activityPage ? window.activityPage(p) : "");
-/* menu groups: Inventory = devices/services/topology/networks, Design = sites/config, Monitor = dashboards/kubernetes/alarms, Changelog = changes/admin activity */
+/* menu groups: Overview = overview/alarms, Design = sites/config, Inventory = what exists + how it is doing (devices, services,
+   kubernetes, topology, networks, dashboards; one page per item at #/item), Changelog = changes/admin activity */
+PAGES.devices = PAGES.inventory;
 const GROUPS = {
-  assets: [["inventory", "Devices"], ["services", "Services"], ["topology", "Topology"], ["networks", "Networks"]],
+  overview: [["overview", "Overview"], ["alarms", "Alarms"]],
   design: [["sites", "Sites"], ["config", "Config"]],
-  monitor: [["monitoring", "Dashboards"], ["k8s", "Kubernetes"], ["alarms", "Alarms"]],
+  inventory: [["devices", "Devices"], ["services", "Services"], ["k8s", "Kubernetes"], ["topology", "Topology"], ["networks", "Networks"], ["monitoring", "Dashboards"]],
   changelog: [["changelog", "Changes"], ["activity", "Admin activity"]],
 };
-const GROUP_OF = {}; for (const [g, tabs] of Object.entries(GROUPS)) for (const [r] of tabs) GROUP_OF[r] = g;
+const GROUP_OF = { item: "inventory" }; for (const [g, tabs] of Object.entries(GROUPS)) for (const [r] of tabs) GROUP_OF[r] = g;
+for (const [old, to] of [["assets", "devices"], ["monitor", "alarms"]]) PAGES[old] = () => { location.replace(`#/${to}${location.hash.includes("?") ? "?" + location.hash.split("?")[1] : ""}`); return ""; }; // links from older releases
 for (const [g, tabs] of Object.entries(GROUPS)) {
   for (const [r] of tabs) {
     const inner = PAGES[r];
     PAGES[r] = (p) => {
-      if (r === "inventory") S.f.view = "table";
+      if (r === "devices") S.f.view = "table";
       return `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/${t}" class="${t === r ? "on" : ""}">${l}</a>`).join("")}</div>` + inner(p);
     };
   }
-  if (!tabs.some(([t]) => t === g)) PAGES[g] = () => { location.replace(`#/${tabs[0][0]}`); return ""; }; // a group whose first tab is the group itself (changelog) keeps its page
+  if (!tabs.some(([t]) => t === g)) PAGES[g] = () => { location.replace(`#/${tabs[0][0]}${location.hash.includes("?") ? "?" + location.hash.split("?")[1] : ""}`); return ""; }; // a group whose first tab is the group itself (changelog) keeps its page
 }
 function renderSiteSel() {
   const el = $("#site-sel"); if (!el || !S.invAll) return;
@@ -823,7 +778,7 @@ function render(keepFocus = false) {
   if (focus !== null) { const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(focus, focus); } }
   const al = alerts();
   { const lv = levelOf(al), inc = incidents(al).length;
-    $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="Show alarms">${lv ? lvlChip(lv, "") : dot("up")}<span>${inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
+    $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="Overview › Alarms">${lv ? lvlChip(lv, "") : dot("up")}<span>${inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
   $("#updated").textContent = S.updated ? `Updated ${fmtTime(S.updated)}${S.m.failed ? ` · ${S.m.failed} queries failed` : ""}` : "";
   if (r.name === "docs" && window.ICCDocs) window.ICCDocs.afterRender();
 }
@@ -836,10 +791,10 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-node],[data-task],[data-f],[data-range],[data-gtab],[data-gsite],.x,#theme,#attn");
   if (!t) { if (!$("#drawer").hidden && !e.target.closest("#drawer")) closeDrawer(); return; }
   if (t.matches(".x")) return closeDrawer();
-  if (t.id === "attn") { e.stopPropagation(); return openAttention(); }
+  if (t.id === "attn") { e.stopPropagation(); location.hash = "#/alarms"; return; }
   if (t.dataset.task !== undefined && !t.dataset.f) { e.stopPropagation(); return openTask(+t.dataset.task); }
   if (t.id === "theme") { const n = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = n; localStorage.setItem("theme", n); return render(); }
-  if (t.dataset.node) { e.preventDefault(); return openNode(t.dataset.node); }
+  if (t.dataset.node) { if (e.target.closest('a[target="_blank"],button[data-fix],a[href^="#/hermes"]')) return; e.preventDefault(); location.hash = `#/item?id=${encodeURIComponent(t.dataset.node)}`; return; }
   if (t.dataset.f && t.tagName !== "SELECT" && t.dataset.v !== undefined) { S.f[t.dataset.f] = t.dataset.v; if (t.dataset.f === "site") history.replaceState(null, "", location.hash.split("?")[0]); return render(); }
   if (t.dataset.range) { S.range = t.dataset.range; return render(); }
   if (t.dataset.gtab) { S.gtab = t.dataset.gtab; return render(); }
@@ -869,7 +824,7 @@ async function boot() {
   render();
   await Promise.allSettled([loadMetrics(), loadDocs()]);
   render();
-  setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current)) render(); }, 30000);
+  setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden) render(); }, 30000);
   setInterval(async () => { await loadDocs(); }, 10 * 60000);
 }
 boot();
