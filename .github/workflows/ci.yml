@@ -27,6 +27,8 @@ jobs:
         run: python tests/smoke_test.py
       - name: Run follow test
         run: python tests/run_follow_test.py
+      - name: Config repo sync test (background pull, local reads, remote down)
+        run: python tests/repo_sync_test.py
       - name: nginx config renders
         run: |
           ICC_METRICS_URL=http://vm:8428 ICC_DOCS_URL=https://docs.example.com ICC_GRAFANA_URL=https://grafana.example.com python docker/render_nginx.py

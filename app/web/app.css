@@ -64,19 +64,20 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .ic-svg { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 
 /* ---------- sidebar (rail) ---------- */
-.side { width: 232px; background: var(--bg2); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 10px; position: fixed; top: 0; left: 0; bottom: 0; overflow-y: auto; z-index: 10; }
-.brand { display: flex; gap: 10px; align-items: center; color: var(--fg); padding: 2px 8px 16px; }
+.side { width: 248px; background: var(--bg2); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 10px; position: fixed; top: 0; left: 0; bottom: 0; overflow-y: auto; z-index: 10; }
+.brand { display: flex; gap: 11px; align-items: center; color: var(--fg); padding: 4px 2px 18px; }
 .brand:hover { text-decoration: none; }
 .brand > span { min-width: 0; }
-.wordmark { display: block; font: 400 17px/1.15 var(--font); letter-spacing: -.015em; white-space: nowrap; color: var(--fg); }
+.wordmark { display: block; font: 400 17.5px/1.15 var(--font); letter-spacing: -.015em; white-space: nowrap; color: var(--fg); }
 .wordmark b { font-weight: 750; color: var(--accent); }
 .brand small { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .login-hero .wordmark { font-size: 22px; }
 .login-hero .company { margin: 4px 0 0; font-weight: 600; color: var(--muted); }
-.logo { width: 34px; height: 34px; display: block; flex: none; }
+.logo { width: 46px; height: 46px; display: block; flex: none; filter: drop-shadow(0 2px 8px rgba(43, 95, 217, .45)); }
 .hero .hero-logo { display: none; }
-nav a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-sm); color: var(--muted); font-weight: 500; margin-bottom: 1px; transition: background-color .15s var(--ease), color .15s var(--ease); }
-nav a i { font-style: normal; width: 18px; display: grid; place-items: center; }
+nav a { display: flex; align-items: center; gap: 12px; padding: 8px 10px; font-size: 15px; border-radius: var(--r-sm); color: var(--muted); font-weight: 500; margin-bottom: 1px; transition: background-color .15s var(--ease), color .15s var(--ease); }
+nav a i { font-style: normal; width: 24px; display: grid; place-items: center; }
+nav a i .ic-svg { width: 22px; height: 22px; stroke-width: 1.8; vertical-align: 0; }
 nav a:hover { background: var(--hover); color: var(--fg); text-decoration: none; }
 nav a.active { background: var(--sel); color: var(--fg); font-weight: 600; }
 nav a.active i { color: var(--accent); }
@@ -88,7 +89,7 @@ nav a.active i { color: var(--accent); }
 .ghost:disabled { opacity: .5; cursor: not-allowed; }
 
 /* ---------- main ---------- */
-main { flex: 1; min-width: 0; padding: 22px 28px 60px; margin-left: 232px; }
+main { flex: 1; min-width: 0; padding: 22px 28px 60px; margin-left: 248px; }
 .loading { color: var(--muted); padding: 40px; }
 h1 { font-size: 22px; line-height: 1.2; font-weight: 600; margin: 0 0 4px; letter-spacing: -.012em; text-wrap: balance; }
 h2 { font-size: 15px; line-height: 1.3; font-weight: 600; margin: 0 0 10px; }
@@ -408,8 +409,8 @@ button.sm { padding: 3px 9px; font-size: 12.5px; }
 @media (min-width: 3000px) {
   html { font-size: 17px; }
   body { font-size: 16px; }
-  .side { width: 260px; }
-  main { margin-left: 260px; }
+  .side { width: 272px; }
+  main { margin-left: 272px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 

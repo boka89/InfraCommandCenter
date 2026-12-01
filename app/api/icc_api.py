@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.4.4-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.4.5-alpha")
 E = os.environ.get
 
 
@@ -433,6 +433,37 @@ def remote_url():
 
 
 _last_fetch = [0.0]
+SYNC_S = max(5, int(E("ICC_GIT_SYNC_S", "15") or 15))   # background pull interval
+fetch_lock = threading.Lock()                           # one git fetch at a time (lock order: git_lock -> fetch_lock)
+SYNC = {"ok": None, "at": 0.0, "error": "", "head": ""}  # last background sync, shown by /papi/health
+
+
+def _fetch():
+    with fetch_lock:
+        _git("remote", "set-url", "origin", remote_url())
+        _git("fetch", "-q", "origin", f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
+
+
+def repo_watcher():
+    """keep the local clone current in the background; requests read the local copy and never wait for the network"""
+    while True:
+        time.sleep(SYNC_S)
+        if not REPO or not os.path.isdir(os.path.join(REPO_DIR, ".git")):
+            continue
+        try:
+            _fetch()
+            with git_lock:  # short: only a local reset, and never in the middle of a write (writes hold git_lock)
+                remote = _git("rev-parse", f"refs/remotes/origin/{BRANCH}").strip()
+                if remote != _git("rev-parse", "HEAD", check=False).strip():
+                    _git("reset", "-q", "--hard", remote)  # same as before: the remote wins (a write that lost a push race was reported as failed)
+                _last_fetch[0] = time.time()
+            if SYNC["ok"] is False:
+                log("config repo sync recovered")
+            SYNC.update(ok=True, at=time.time(), error="", head=remote[:12])
+        except Exception as ex:  # noqa: BLE001  network down: keep serving the local copy
+            if SYNC["ok"] is not False:
+                log("config repo sync failed (serving the local copy):", str(ex)[:200])
+            SYNC.update(ok=False, error=str(ex)[:300])
 
 
 def repo_sync(force=False):
@@ -450,10 +481,11 @@ def repo_sync(force=False):
             _git("add", "-A")
             _git("-c", "user.name=ICC", "-c", f"user.email={GIT_EMAIL}", "commit", "-q", "-m", "Initial ICC configuration (example)")
             log("local config repo created from", SEED_DIR)
-    if REPO and (force or time.time() - _last_fetch[0] > 20):
-        _git("remote", "set-url", "origin", remote_url())
-        _git("fetch", "-q", "origin", BRANCH)
-        _git("reset", "-q", "--hard", "FETCH_HEAD")
+    # reads: local copy only (repo_watcher pulls in the background). Writes (force=True) pull first so they
+    # build on the latest commit; they hold git_lock, so the watcher never resets under them.
+    if REPO and (force or not _git("rev-parse", "-q", "--verify", "HEAD", check=False).strip()):
+        _fetch()
+        _git("reset", "-q", "--hard", f"refs/remotes/origin/{BRANCH}")
         _last_fetch[0] = time.time()
 
 
@@ -1587,7 +1619,9 @@ class H(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
         try:
             if p == "/papi/health":
-                return self.send(200, {"ok": True, "version": VERSION})
+                return self.send(200, {"ok": True, "version": VERSION,
+                                       "repo": {"synced": SYNC["ok"], "age_s": int(time.time() - SYNC["at"]) if SYNC["at"] else None, "interval_s": SYNC_S,
+                                                **({"error": SYNC["error"]} if SYNC["ok"] is False else {})}})
             if p == "/papi/auth":  # nginx auth_request: the whole UI needs a session
                 return self.send(204 if self.sess() else 401)
             if p == "/papi/sd/probes":  # only reachable through the internal listener (nginx :8081)
@@ -2213,6 +2247,7 @@ def main():
     resume_jobs()
     if HERMES:
         threading.Thread(target=watch_inputs, daemon=True).start()
+    threading.Thread(target=repo_watcher, daemon=True).start()
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
     srv.daemon_threads = True
     log("icc-api listening on", PORT)

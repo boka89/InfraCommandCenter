@@ -2,6 +2,15 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.5-alpha] — 2026-12-01
+
+### Changed
+- **Faster pages: the config repository is synced in the background.** Requests read the local clone and never wait for Git; a background thread pulls every `ICC_GIT_SYNC_S` seconds (default 15). Before, the first request after 20 s idle ran `git fetch` while holding the repo lock, so every page request queued behind it (seconds, or until the timeout when GitHub/DNS was unreachable). Writes still pull first and push as before. When the remote is unreachable, pages keep working from the local copy; `/papi/health` shows the sync state (`repo.synced`, `age_s`, `error`).
+- Bigger, more visible logo (solid blue tile) and a bolder browser-tab icon (`favicon.svg`, plus PNG and Apple touch icons); larger menu icons and text; sidebar 248 px.
+
+### Added
+- `tests/repo_sync_test.py` (in CI): background pull of a remote commit, local-only reads, write + push, remote down and recovery.
+
 ## [0.4.4-alpha] — 2026-12-01
 
 ### Changed

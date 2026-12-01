@@ -24,6 +24,7 @@ ICC has two kinds of configuration:
 |---|---|---|
 | `ICC_CONFIG_REPO` | – (local repo) | `git@host:org/repo.git` or `https://host/org/repo.git`. Empty: a local repository seeded from `example/config` |
 | `ICC_CONFIG_BRANCH` | `main` | Branch to read from and push to |
+| `ICC_GIT_SYNC_S` | `15` | How often (seconds) ICC pulls the config repository in the background. Pages always read the local copy. |
 | `ICC_CONFIG_PATH` | – | Sub-directory holding the ICC files, for when they live inside a bigger GitOps repository |
 | `ICC_GIT_SSH_KEY` | – | Private deploy key (write access). `\n` sequences are accepted |
 | `ICC_GIT_KNOWN_HOSTS` | – | known_hosts lines. Without them the host key is trusted on first use |
