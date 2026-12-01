@@ -10,7 +10,7 @@ All notable changes to ICC. The format follows [Keep a Changelog](https://keepac
 ### Added
 - `tests/run_follow_test.py` (in CI): stream gone while the run continues, unknown run, normal stream, unreachable agent.
 
-## [0.4.1-alpha] — 2026-12-01
+## [0.4.2-alpha] — 2026-12-01
 
 ### Added
 - The running version is shown in the sidebar under the signed-in user (links to the release notes).
