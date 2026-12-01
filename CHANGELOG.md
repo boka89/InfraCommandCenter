@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.8-alpha] — 2026-12-01
+
+### Changed
+- Collapsed menu: the scope (site) selector is hidden; it is only available with the menu expanded. The collapse button is hidden on narrow screens (top-bar layout).
+
 ## [0.4.7-alpha] — 2026-12-01
 
 ### Added

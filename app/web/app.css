@@ -824,7 +824,7 @@ nav a { position: relative; }
   .side-min .side { width: 68px; padding: 14px 8px; overflow-x: hidden; }
   .side-min main { margin-left: 68px; }
   .side-min .brand { justify-content: center; padding: 2px 0 14px; }
-  .side-min .brand > span, .side-min .nl, .side-min .scope-btn .hb-main, .side-min .scope-btn .sp, .side-min .scope-btn > .ic-svg:last-child,
+  .side-min #site-sel, .side-min #scope-pop, .side-min .brand > span, .side-min .nl, .side-min .scope-btn .hb-main, .side-min .scope-btn .sp, .side-min .scope-btn > .ic-svg:last-child,
   .side-min #updated, .side-min #hermes-mini, .side-min #icc-ver, .side-min .health-btn > span:not(.lvl):not([class*="dot"]):not(.st), .side-min .health-btn > .ic-svg,
   .side-min .user-btn .hb-main, .side-min .user-btn .sp, .side-min .user-btn .faint { display: none; }
   .side-min .logo { width: 40px; height: 40px; }
@@ -833,3 +833,4 @@ nav a { position: relative; }
   .side-min nav a .nav-count { position: absolute; top: 2px; right: 4px; margin: 0; font-size: 10px; padding: 1px 5px; }
   .side-min .health-btn .lvl i { margin: 0; }
 }
+@media (max-width: 860px) { .side-toggle { display: none; } }

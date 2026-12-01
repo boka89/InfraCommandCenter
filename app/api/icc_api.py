@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.4.7-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.4.8-alpha")
 E = os.environ.get
 
 
