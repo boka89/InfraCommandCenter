@@ -838,3 +838,7 @@ nav a { position: relative; }
 /* Docs nav: completed pages (status: done / implemented) get a green check */
 .dside a:has(.dn-done) { display: flex; align-items: center; gap: 7px; }
 .dside .dn-done { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; padding: 0; border-radius: 50%; background: #2fa36b; color: #fff; font: 700 11px/1 var(--font); }
+
+/* Kubernetes view: node version line */
+.k8s-ver { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; font-size: 12.5px; }
+.k8s-ver .pill { font-family: var(--mono); font-size: 12px; }

@@ -73,3 +73,9 @@ kubectl -n icc run vmctl --rm -it --restart=Never --image=victoriametrics/vmctl:
             --vm-native-dst-addr=http://icc-vm:8428 --vm-native-filter-match='{__name__!=""}' \
             --vm-native-filter-time-start=2000-01-01T00:00:00Z --disable-progress-bar -s
 ```
+
+## Longhorn
+
+Scrape every `longhorn-manager` pod on port 9500 (Kubernetes pod discovery, `app=longhorn-manager`, container port `manager`),
+not the `longhorn-backend` service: each manager only reports the volumes attached on its own node, so the service — one
+random manager per scrape — misses most volumes.

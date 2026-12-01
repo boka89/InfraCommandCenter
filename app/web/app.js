@@ -201,6 +201,7 @@ const QUERIES = {
   lh: "longhorn_volume_robustness",
   lhSize: "longhorn_volume_capacity_bytes",
   lhUsed: "longhorn_volume_actual_size_bytes",
+  k8sInfo: "kube_node_info",
   pods: "sum by (phase) (kube_pod_status_phase)",
   podsBad: 'sum by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Failed|Unknown"}) > 0',
   restarts: "topk(8, sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[24h])) > 0)",
@@ -225,8 +226,27 @@ async function loadMetrics() {
     else { m.failedKeys.push(k); m[k] = prev[k] && now - (prev.at || {})[k] < 300000 ? prev[k] : []; }
   });
   m.failed = m.failedKeys.length;
+  m.lh = lhVolumes(m.lh);
+  m.lhSize = lhDedupe(m.lhSize); m.lhUsed = lhDedupe(m.lhUsed);
   S.m = m; S.updated = new Date();
 }
+/* Longhorn >= 1.10 exports robustness as one series per state (state="healthy" 1, the others 0); older versions one
+   numeric series (0 unknown, 1 healthy, 2 degraded, 3 faulted). Several managers may report the same volume.
+   -> exactly one entry per volume with the numeric code */
+const LH_STATES = ["unknown", "healthy", "degraded", "faulted"];
+function lhVolumes(rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const id = r.metric.volume || r.metric.pvc; if (!id) continue;
+    let code;
+    if (r.metric.state !== undefined) { if (r.v !== 1) continue; code = Math.max(0, LH_STATES.indexOf(r.metric.state)); } else code = r.v;
+    const cur = by.get(id);
+    if (!cur || code > cur.v || (cur.v === 0 && code)) by.set(id, { metric: r.metric, v: code });
+  }
+  for (const r of rows || []) { const id = r.metric.volume || r.metric.pvc; if (id && !by.has(id)) by.set(id, { metric: r.metric, v: 0 }); }
+  return [...by.values()];
+}
+function lhDedupe(rows) { const by = new Map(); for (const r of rows || []) { const id = r.metric.volume; if (id && !by.has(id)) by.set(id, r); } return [...by.values()]; }
 const mv = (key, pred) => { const x = (S.m[key] || []).find((r) => pred(r.metric)); return x ? x.v : null; };
 const byId = (key, id) => mv(key, (m) => m.id === id);
 const byProbe = (key, id) => mv(key, (m) => m.probe_id === id);
@@ -560,6 +580,8 @@ PAGES.monitoring = () => {
   <div class="grid cards">${pubs.map((p) => ({ uid: p.uid, title: `${p.site ? siteName(p.site) + " · " : ""}${p.title}`, desc: "Same dashboard, full Grafana" })).concat(dashes.filter((d) => !d.site || d.site === S.gsite || S.site === "all")).map((d) => `<a class="card dash" href="${esc(g.url)}/d/${esc(d.uid)}" target="_blank" rel="noopener"><div><b>${esc(d.title)}</b><div class="muted" style="font-size:12.5px">${esc(d.desc || "")}</div></div><span>${icon("external", "xs")}</span></a>`).join("")}</div>` : ""}`;
 };
 
+/* a node whose Kubernetes version differs from the cluster's most common one (mid-upgrade) is highlighted */
+const kverOdd = (v) => { const c = {}; for (const x of S.m.k8sInfo || []) c[x.metric.kubelet_version] = (c[x.metric.kubelet_version] || 0) + 1; const top = Object.entries(c).sort((a, b) => b[1] - a[1])[0]; return top && Object.keys(c).length > 1 && v !== top[0]; };
 PAGES.k8s = () => {
   const ks = k8sSite(), K = ICC().kubernetes || {}, L = ICC().links || {};
   if (ks && !inSiteStrict(ks)) return hero("Kubernetes &amp; GitOps", `There is no Kubernetes cluster at ${esc(siteName(S.site))}.`, []) + `<div class="card"><div class="empty">Nothing to show for this scope. <a href="#" data-site="${esc(ks)}">Switch to ${esc(siteName(ks))}</a> or <a href="#/devices">see the devices</a>.</div></div>`;
@@ -572,7 +594,9 @@ PAGES.k8s = () => {
   const lhCls = ["", "ok", "warn", "bad"];
   return `${(() => { const rd = S.m.k8sReady || []; const pods = Object.fromEntries((S.m.pods || []).map((p) => [p.metric.phase, p.v])); const rs = (S.m.restarts || []).reduce((a, r) => a + r.v, 0);
   return hero("Kubernetes &amp; GitOps", esc(K.description || "Cluster nodes, GitOps applications and storage volumes, live from metrics."), [[`${rd.filter((r) => r.v === 1).length}/${rd.length}`, "nodes ready"], [pods.Running ?? "—", "pods running"], [`${apps.filter((a) => a.sync === "Synced").length}/${apps.length}`, "apps synced"], [`${apps.filter((a) => a.health === "Healthy").length}/${apps.length}`, "apps healthy"], [`${lh.filter((v) => v.r === 1).length}/${lh.length}`, "volumes healthy"], [Math.round(rs), "restarts (24 h)"]]); })()}
-  <div class="grid g3">${nodes.map((n) => { const l = nodeLive(n), st = nodeStatus(n); return `<div class="card" data-node="${esc(n.id)}" style="cursor:pointer"><div class="title"><h2>${dot(st.s)} ${esc(n.name)}</h2><span class="mono faint">${esc(n.ip)}</span></div>
+  <div class="grid g3">${nodes.map((n) => { const l = nodeLive(n), st = nodeStatus(n); const ki = ((S.m.k8sInfo || []).find((x) => x.metric.node === n.k8s) || {}).metric || {};
+    return `<div class="card" data-node="${esc(n.id)}" style="cursor:pointer"><div class="title"><h2>${dot(st.s)} ${esc(n.name)}</h2><span class="mono faint">${esc(n.ip)}</span></div>
+    ${ki.kubelet_version ? `<div class="k8s-ver" title="${esc([ki.os_image, ki.kernel_version && "kernel " + ki.kernel_version, ki.container_runtime_version].filter(Boolean).join(" · "))}"><span class="pill ${kverOdd(ki.kubelet_version) ? "warn" : ""}">${esc(ki.kubelet_version)}</span><span class="faint">${esc(ki.container_runtime_version || "")}</span></div>` : ""}
     <div class="meter"><span>CPU</span><span class="muted">${pct(l.cpu)}</span>${bar(l.cpu)}</div><div class="meter"><span>Memory</span><span class="muted">${pct(l.mem)}</span>${bar(l.mem)}</div><div class="meter"><span>Root disk</span><span class="muted">${pct(l.disk)}</span>${bar(l.disk)}</div><div class="faint" style="font-size:12px">up ${dur(l.uptime)}</div></div>`; }).join("")}</div>
   <div class="grid g2" style="margin-top:16px">
     <div class="card pad0 scroll"><div class="title" style="padding:14px 16px 0"><h2>ArgoCD applications</h2>${L.argocd ? `<a href="${esc(L.argocd)}" target="_blank" rel="noopener">Argo CD${icon("external", "xs")}</a>` : ""}</div>

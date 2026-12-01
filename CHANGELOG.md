@@ -2,6 +2,17 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.11-alpha] — 2026-12-01
+
+### Fixed
+- Kubernetes view: each Longhorn volume was listed four times (one "healthy" and three "unknown"). Longhorn 1.10+ exports `longhorn_volume_robustness` as one series per state; ICC now reads the active state and shows one row per volume (older numeric format still supported). Volume alarms and the "volumes healthy" counter use the same logic.
+
+### Added
+- Kubernetes view: each node card shows its Kubernetes (kubelet) version and container runtime (`kube_node_info`); a node on a different version than the rest of the cluster (mid-upgrade) is highlighted. Hover for OS and kernel.
+
+### Docs
+- Longhorn: scrape every `longhorn-manager` pod (Kubernetes pod discovery), not the `longhorn-backend` service. Each manager only reports the volumes attached on its node, so the service (one random manager per scrape) misses most volumes.
+
 ## [0.4.10-alpha] — 2026-12-01
 
 ### Fixed
