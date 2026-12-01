@@ -2,6 +2,16 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.3.1-alpha] — 2026-12-01
+
+### Changed
+- Hermes chats show the work as it happens: the tool steps (command and preview) and the answer text update live, and the final answer always lands in the chat. Progress is stored in the chat itself and the page polls it, so a dropped stream, another open drawer or an ICC restart no longer loses the result. Finished answers keep a collapsible step list with the duration.
+- **Alarms** folder in Hermes (and **Planner runs** for Planner tasks): every "Check & fix" run is a chat with the alarm card, the live work and the report *What went wrong · Diagnosis · Fix · Result*. The result (✅ Resolved, ⚠️ Partly resolved, 🙋 Needs you, ❌ Not resolved) is shown as a badge, in the folder overview and on the alarm ("Last run"). Follow-up questions in the same chat continue the agent's session. Earlier runs are imported into the folders.
+- "Check & fix" and "Execute with Hermes" open the run's chat instead of a log drawer.
+
+### Fixed
+- Networks: usage bars and numbers stay on one line.
+
 ## [0.3.0-alpha] — 2026-11-28
 
 ### Fixed

@@ -54,6 +54,31 @@ function dateGroups(list) {
   }
   return ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"].filter((k) => g[k]).map((k) => [k, g[k]]);
 }
+const SYSF = { alarms: ["bell", "Alarms", "alarm fixes"], tasks: ["planner", "Planner runs", "Planner tasks run by the AI"] };
+function sysFolders() {
+  const out = Object.entries(SYSF).map(([id, [ic, name]]) => {
+    const cs = S.hx.chats.filter((c) => c.folder === id && !c.archived);
+    if (!cs.length && id === "tasks") return "";
+    const run = cs.filter((c) => c.running).length, unread = cs.filter((c) => c.unread).length;
+    return `<div class="hx-folder sys ${hxR().f === id ? "on" : ""}"><a href="#/hermes?f=${id}" class="hx-t">${icon(ic)}<span>${name}</span></a>
+      ${run ? `<span class="sdot busy" title="${run} running"></span>` : ""}${unread ? `<span class="hx-badge">${unread}</span>` : `<span class="faint hx-cnt">${cs.length}</span>`}</div>`;
+  }).join("");
+  return out ? `<div class="hx-h">Runs</div>${out}` : "";
+}
+function sysFolderPage(id) {
+  const [ic, name, what] = SYSF[id];
+  const cs = S.hx.chats.filter((c) => c.folder === id && !c.archived).sort((a, b) => b.created - a.created);
+  const n = (r) => cs.filter((c) => c.result === r).length;
+  return `<header class="hx-head"><span class="hx-title">${icon(ic)} ${name}</span><span class="sp"></span><span class="faint">${cs.length} ${what}</span></header>
+    <div class="hx-folderpage">
+      ${id === "alarms" ? `<div class="hx-runstats"><span>${resultPill("resolved")} ${n("resolved")}</span><span>${resultPill("partial")} ${n("partial")}</span><span>${resultPill("needs")} ${n("needs")}</span><span>${resultPill("failed")} ${n("failed")}</span></div>` : ""}
+      <section class="card pad0">${cs.length ? `<table class="tbl hx-runs"><thead><tr><th></th><th>${id === "alarms" ? "Alarm" : "Task"}</th><th>Started</th><th>Duration</th><th>Result</th></tr></thead><tbody>
+        ${cs.map((c) => `<tr data-href="#/hermes?c=${c.id}"><td>${c.running ? '<span class="sdot busy"></span>' : c.unread ? '<span class="sdot ok" title="not read yet"></span>' : ""}</td>
+          <td><a href="#/hermes?c=${c.id}"><b>${esc(c.title.replace(/^Alarm: /, ""))}</b></a></td><td class="faint">${esc(fmtDT(new Date(c.created * 1000).toISOString()))}</td>
+          <td class="faint">${c.running ? "running…" : esc(durTxt(c.duration))}</td><td>${c.running ? '<span class="faint">working</span>' : resultPill(c.result) || '<span class="faint">—</span>'}</td></tr>`).join("")}</tbody></table>`
+        : `<div class="empty">Nothing yet. Use <b>Check &amp; fix with ${esc(AGENT())}</b> on an alarm; the diagnosis, the fix and the result land here.</div>`}</section></div>`;
+}
+document.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-href]"); if (tr && !e.target.closest("a")) { e.preventDefault(); go(tr.dataset.href); } }, true);
 function sideHtml() {
   if (!S.hx.loaded) return '<div class="faint" style="padding:12px">loading…</div>';
   const live = S.hx.chats.filter((c) => !c.archived && visible(c));
@@ -63,6 +88,7 @@ function sideHtml() {
     <label class="hx-search">${icon("search")}<input type="search" id="hx-q" placeholder="Search chats…" value="${esc(S.hx.q)}"></label>
     <div class="hx-list" id="hx-list">
       ${pinned.length ? `<div class="hx-h">Pinned</div>${pinned.map((c) => chatItem(c)).join("")}` : ""}
+      ${sysFolders()}
       <div class="hx-h" data-drop-folder="">Folders</div>
       ${fKids(null).map((f) => folderNode(f, 0)).join("") || '<div class="hx-empty">No folders yet. A folder with instructions works as a project.</div>'}
       ${dateGroups(loose).map(([k, cs]) => `<div class="hx-h" data-drop-folder="">${k}</div>${cs.map((c) => chatItem(c)).join("")}`).join("") || (S.hx.q ? '<div class="hx-empty">No chats match.</div>' : "")}
@@ -85,11 +111,22 @@ function crumbs(fid) {
   const p = fPath(fid);
   return p.length ? `<span class="hx-crumbs">${icon("folder")}${p.map((f) => `<a href="#/hermes?f=${f.id}">${esc(f.name)}</a>`).join('<span class="faint">/</span>')}</span>` : '<span class="faint">No folder</span>';
 }
+const RESULT = { resolved: ["ok", "✅ Resolved"], partial: ["warn", "⚠️ Partly resolved"], failed: ["bad", "❌ Not resolved"], needs: ["need", "🙋 Needs you"] };
+const resultPill = (r) => (RESULT[r] ? `<span class="res-pill ${RESULT[r][0]}">${RESULT[r][1]}</span>` : "");
+const durTxt = (s) => (s == null ? "" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+function stepsHtml(m, live) {
+  const st = m.steps || [];
+  if (!st.length) return live ? "" : "";
+  const row = (x) => `<li class="${x.ok === false ? "bad" : x.ok ? "" : "run"}"><span class="st-tool">${esc(x.tool)}</span><span class="st-prev">${esc(x.preview || "")}</span></li>`;
+  if (live) return `<div class="hx-live-steps"><div class="faint">Working · ${st.length} step${st.length === 1 ? "" : "s"}</div><ul class="st-list">${st.slice(-6).map(row).join("")}</ul></div>`;
+  return `<details class="hx-steps-done"><summary>${st.length} step${st.length === 1 ? "" : "s"}${m.duration != null ? ` · ${durTxt(m.duration)}` : ""}</summary><ul class="st-list">${st.map(row).join("")}</ul></details>`;
+}
 function msgHtml(m, i) {
+  if (m.role === "user" && m.system) return `<div class="msg sys"><div class="bubble">${mdBlock(m.text)}</div></div>`;
   if (m.role === "user") return `<div class="msg me"><div class="bubble">${md(m.text)}</div></div>`;
   const live = ["queued", "running"].includes(m.status);
-  const body = m.text ? mdBlock(m.text) : live ? `<span class="faint">${m.status === "queued" ? "Queued…" : "Thinking…"}</span>` : "";
-  return `<div class="msg bot" ${live ? `id="hx-live" data-job="${esc(m.job || "")}"` : ""}><div class="steps" ${live ? 'id="hx-steps"' : ""}></div><div class="bubble">${body}${m.error ? `<div class="bad-text">${esc(m.error)}</div>` : ""}</div>${live ? `<div id="hx-ask">${askHtml((S.hermes.find((x) => x.id === m.job) || {}).input)}</div>` : ""}
+  const body = m.text ? mdBlock(m.text) : live ? `<span class="faint">${m.status === "queued" ? "Queued…" : "Thinking…"}</span>` : (m.status === "completed" ? '<span class="faint">(no answer text)</span>' : "");
+  return `<div class="msg bot" ${live ? `id="hx-live" data-job="${esc(m.job || "")}"` : ""}>${m.result ? `<div>${resultPill(m.result)}</div>` : ""}<div class="steps" ${live ? 'id="hx-steps"' : ""}>${stepsHtml(m, live)}</div><div class="bubble">${body}${m.error ? `<div class="bad-text">${esc(m.error)}</div>` : ""}</div>${live ? `<div id="hx-ask">${askHtml((S.hermes.find((x) => x.id === m.job) || {}).input)}</div>` : ""}
     <div class="hx-meta faint">${m.status && m.status !== "completed" ? `${esc(m.status)} · ` : ""}${m.job ? `<a href="#" data-joblog="${esc(m.job)}">log</a>` : ""}</div></div>`;
 }
 function askHtml(inp) {
@@ -118,7 +155,8 @@ function mainHtml() {
     const c = S.hx.chat;
     if (!c || c.id !== r.c) return '<div class="hx-center faint">loading…</div>';
     if (c.missing) return `<div class="hx-center"><span class="bad-text">${esc(c.missing)}</span></div>`;
-    return `<header class="hx-head"><button class="hx-title" id="hx-rename" title="Rename">${esc(c.title)}</button>${crumbs(c.folder)}<span class="sp"></span>
+    const lastM = c.messages[c.messages.length - 1] || {};
+    return `<header class="hx-head"><button class="hx-title" id="hx-rename" title="Rename">${esc(c.title)}</button>${SYSF[c.folder] ? `<a class="faint" href="#/hermes?f=${c.folder}">${icon(SYSF[c.folder][0], "xs")} ${SYSF[c.folder][1]}</a>` : crumbs(c.folder)}${resultPill(lastM.result)}<span class="sp"></span>
         <button class="ghost sm" data-chat-act="pin">${icon("pin")}${c.pinned ? "Unpin" : "Pin"}</button>
         <button class="ghost sm" data-menu-chat="${c.id}" data-move-only="1">${icon("folder")}Move</button>
         <button class="ghost sm" data-chat-act="archive">${icon("archive")}${c.archived ? "Unarchive" : "Archive"}</button>
@@ -127,6 +165,7 @@ function mainHtml() {
       <div class="hx-msgs" id="hx-msgs">${c.messages.length ? c.messages.map(msgHtml).join("") : `<div class="hx-center faint">Ask ${esc(AGENT())} anything about the infrastructure.${c.folder && fPath(c.folder).some((f) => f.instructions) ? " This folder's instructions apply." : ""}</div>`}</div>
       ${composer(`Message ${AGENT()}…`)}`;
   }
+  if (r.f && SYSF[r.f]) return sysFolderPage(r.f);
   if (r.f) {
     const f = fById(r.f);
     if (!f) return '<div class="hx-center faint">Folder not found.</div>';
@@ -189,10 +228,31 @@ function afterMain() {
   const box = $("#hx-msgs"); if (box) box.scrollTop = box.scrollHeight;
   const inp = $("#hx-in"); if (inp) { autosize(inp); if (!S.hx.noFocus) inp.focus({ preventScroll: true }); }
   const live = $("#hx-live");
-  if (live && live.dataset.job && S.hx.liveJob !== live.dataset.job) follow(live.dataset.job);
+  if (live && live.dataset.job && S.hx.liveJob !== live.dataset.job) { S.hx.liveJob = live.dataset.job; pollChat(hxR().c); }
 }
 function autosize(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 260) + "px"; }
 
+let hxPoll = null;
+function pollChat(id) {
+  clearTimeout(hxPoll);
+  hxPoll = setTimeout(async () => {
+    if (current !== "hermes" || hxR().c !== id) return;
+    let c; try { c = await papi("GET", `/hermes/chats/${id}`); } catch (_) { return pollChat(id); }
+    if (hxR().c !== id) return;
+    const last = c.messages[c.messages.length - 1], running = last && last.role === "assistant" && ["queued", "running"].includes(last.status);
+    S.hx.chat = c;
+    const live = $("#hx-live");
+    if (running && live) {
+      const st = $("#hx-steps"), b = $("#hx-live .bubble"), box = $("#hx-msgs");
+      const near = box && box.scrollHeight - box.scrollTop - box.clientHeight < 200;
+      if (st) st.innerHTML = stepsHtml(last, true);
+      if (b && last.text) b.innerHTML = mdBlock(last.text);
+      if (near) box.scrollTop = box.scrollHeight;
+      return pollChat(id);
+    }
+    S.hx.liveJob = null; S.hx.noFocus = true; paintMain(); S.hx.noFocus = false; hxRefreshSide(); paintStrip(); loadHermes();
+  }, 2500);
+}
 function follow(jobId) {
   S.hx.liveJob = jobId; let out = "";
   streamJob(jobId, (ev) => {

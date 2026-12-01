@@ -782,12 +782,14 @@ function openScope() {
 /* per-alarm action: Hermes checks the alarm and fixes it if safe (portal.js does the call) */
 function alarmAction(a) {
   const job = (S.hermes || []).find((x) => x.kind === "alarm" && x.alarm && x.alarm.key === a.key && (x.status === "running" || x.status === "queued"));
-  if (job) return `<button class="ghost sm busy" data-job="${esc(job.id)}">${icon("hermes")}Hermes ${esc(job.status)} · log</button>`;
+  const open = (j) => (j.chat ? `href="#/hermes?c=${esc(j.chat)}"` : `href="#" data-job="${esc(j.id)}"`);
+  if (job) return `<a class="btn ghost sm busy" ${open(job)}>${icon("hermes")}${esc(AGENT())} ${esc(job.status)} · open</a>`;
   const last = (S.hermes || []).find((x) => x.kind === "alarm" && x.alarm && x.alarm.key === a.key);
   const down = S.hHealth && !S.hHealth.ok;
-  return `${last ? `<button class="ghost sm" data-job="${esc(last.id)}" title="Last Hermes run on this alarm">${esc(last.status)}</button>` : ""}<button class="ghost sm" data-fix="${esc(a.key)}" ${down ? 'disabled title="Hermes is not reachable"' : 'title="Hermes checks the alarm, finds the cause and fixes it if safe; otherwise it adds a Planner task"'}>${icon("play")}Check &amp; fix</button>`;
+  return `${last ? `<a class="btn ghost sm" ${open(last)} title="Last ${esc(AGENT())} run on this alarm: diagnosis, fix and result">Last run</a>` : ""}<button class="ghost sm" data-fix="${esc(a.key)}" ${down ? 'disabled title="Hermes is not reachable"' : 'title="Hermes checks the alarm, finds the cause and fixes it if safe; otherwise it adds a Planner task"'}>${icon("play")}Check &amp; fix</button>`;
 }
 function closeDrawer() { $("#drawer").hidden = true; }
+document.addEventListener("click", (e) => { if (e.target.closest('#drawer a[href^="#/hermes"]')) closeDrawer(); }, true);
 
 /* ---------------- router & events ---------------- */
 function route() {

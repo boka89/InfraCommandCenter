@@ -239,7 +239,7 @@ function newTask() {
 }
 async function executeTask(t) {
   if (!confirm(`Execute with ${AGENT()}?\n\n"${t.rawTitle}"\n\n${AGENT()} works on it unattended with full access (approvals are given automatically), then updates the task and the changelog.`)) return;
-  try { const j = await papi("POST", `/todo/${t.i}/execute`, { expectTitle: t.rawTitle }); await loadHermes(); openJob(j.id); } catch (e) { alert(e.message); }
+  try { const j = await papi("POST", `/todo/${t.i}/execute`, { expectTitle: t.rawTitle }); await loadHermes(); if (j.chat) { closeDrawer?.(); location.hash = `#/hermes?c=${j.chat}`; } else openJob(j.id); } catch (e) { alert(e.message); }
 }
 // "+ New task" button on the Planner page
 const _planner = PAGES.planner;
@@ -251,7 +251,8 @@ async function fixAlarm(key) {
   if (!confirm(`Let ${AGENT()} check and fix this alarm?\n\n${a.name} — ${a.why}\n\n${AGENT()} investigates and fixes it; anything destructive or needing hands on site becomes a Planner task for you instead.`)) return;
   try {
     const job = await papi("POST", "/alarm/fix", { key: a.key, title: a.name, why: a.why, site: a.site, kind: a.kind || "other", id: a.id || "", level: alertLevel(a) });
-    await loadHermes(); render(); openJob(job.id);
+    await loadHermes();
+    if (job.chat) { $("#drawer").hidden = true; location.hash = `#/hermes?c=${job.chat}`; } else { render(); openJob(job.id); }
   } catch (e) { alert(e.message); }
 }
 

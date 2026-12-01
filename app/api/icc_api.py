@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.3.0-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.3.1-alpha")
 E = os.environ.get
 
 
@@ -902,7 +902,8 @@ def chat_meta(c):
     asks = bool(c.get("unread") and last and last.get("status") == "completed" and _asks(last.get("text") or ""))
     state = "input" if (j and j.get("input")) or asks or (c.get("unread") and last and last.get("status") in ("failed", "interrupted")) else \
         "working" if running else "ready" if c.get("unread") else ""
-    return {k: c.get(k) for k in ("id", "title", "folder", "pinned", "archived", "created", "updated", "unread")} | {"running": running, "state": state, "asks": asks, "count": len(c.get("messages") or [])}
+    return {k: c.get(k) for k in ("id", "title", "folder", "pinned", "archived", "created", "updated", "unread")} | {"running": running, "state": state, "asks": asks, "count": len(c.get("messages") or []),
+                                         "result": (last or {}).get("result"), "duration": (last or {}).get("duration")}
 
 
 def list_chats(user, q=""):
@@ -980,8 +981,26 @@ def folder_instructions(user, fid):
     return path, ins
 
 
+def chat_progress(j, force=False):
+    """write the run's tool steps and partial answer into its chat message (the UI polls the chat)"""
+    if not j.get("chat") or (not force and time.time() - j.get("_saved", 0) < 2):
+        return
+    j["_saved"] = time.time()
+    with chat_lock:
+        c = load_chat(j["login"], j["chat"])
+        if not c:
+            return
+        for m in c["messages"]:
+            if m.get("job") == j["id"]:
+                if j["status"] == "running":
+                    m["status"] = "running"
+                m["text"] = j.get("output") or ""
+                m["steps"] = (j.get("steps") or [])[-120:]
+        save_chat(j["login"], c)
+
+
 def chat_finished(j):
-    if j.get("kind") != "chat" or not j.get("chat"):
+    if not j.get("chat"):
         return
     with chat_lock:
         c = load_chat(j["login"], j["chat"])
@@ -991,6 +1010,10 @@ def chat_finished(j):
             if m.get("job") == j["id"]:
                 m["status"] = j["status"]
                 m["text"] = j.get("output") or ""
+                m["steps"] = (j.get("steps") or [])[-120:]
+                m["duration"] = int((j.get("finished") or time.time()) - (j.get("started") or j.get("created") or time.time()))
+                if j.get("kind") in ("alarm", "task"):
+                    m["result"] = run_result(m["text"]) if j["status"] == "completed" else "failed"
                 if j.get("error") and j["status"] != "completed":
                     m["error"] = j["error"][:500]
         c["updated"], c["unread"] = time.time(), True
@@ -1110,7 +1133,70 @@ Inventory entry: {entry}
 
 {context}
 
-End with a short result: cause, what you did, verified state, what is left."""
+End with this report (Markdown, these four headings, short):
+### What went wrong
+### Diagnosis
+### Fix
+### Result
+Start the Result section with exactly one of: "✅ Resolved", "⚠️ Partly resolved", "❌ Not resolved" or "🙋 Needs you",
+then the verified state and anything left (with the Planner task if you created one)."""
+
+
+SYS_FOLDERS = {"alarms": "Alarms", "tasks": "Planner runs"}   # virtual chat folders for unattended runs
+RESULT_RE = re.compile(r"(✅|⚠️|❌|🙋)\s*(Resolved|Partly resolved|Not resolved|Needs you)", re.I)
+
+
+def run_result(text):
+    """'resolved' | 'partial' | 'failed' | 'needs' from the report's Result section"""
+    tail = text.split("### Result", 1)[-1] if "### Result" in text else text[-600:]
+    m = RESULT_RE.search(tail)
+    return {"✅": "resolved", "⚠️": "partial", "❌": "failed", "🙋": "needs"}.get(m.group(1)) if m else None
+
+
+def run_chat(sess, folder, title, intro):
+    """a chat that holds an unattended run (alarm fix / Planner task): intro card + the agent's live answer"""
+    c = {"id": secrets.token_hex(6), "title": clean(title, 120), "folder": folder, "pinned": False, "archived": False,
+         "created": time.time(), "updated": time.time(), "unread": False,
+         "messages": [{"role": "user", "text": intro, "ts": time.time(), "system": True}]}
+    with chat_lock:
+        save_chat(sess["u"], c)
+    return c
+
+
+def attach_job(sess, c, j):
+    with chat_lock:
+        c = load_chat(sess["u"], c["id"]) or c
+        if not any(m.get("job") == j["id"] for m in c["messages"]):
+            c["messages"].append({"role": "assistant", "text": "", "ts": time.time(), "job": j["id"], "status": j["status"]})
+        c["updated"] = time.time()
+        save_chat(sess["u"], c)
+
+
+def backfill_run_chats():
+    """alarm fixes / Planner runs from before 0.3.1 get their chat in the Alarms / Planner runs folder"""
+    changed = False
+    for j in list(JOBS.values()):
+        if j.get("kind") not in ("alarm", "task") or j.get("chat") or j.get("status") not in TERMINAL or not j.get("login"):
+            continue
+        a = j.get("alarm") or {}
+        intro = (f"**Alarm:** {a.get('title') or j['title']}  \n**Site:** {a.get('site') or '—'}  \n**Reason:** {a.get('why') or '—'}"
+                 if j["kind"] == "alarm" else f"**Planner task:** {j['title']}")
+        try:
+            c = run_chat({"u": j["login"]}, "alarms" if j["kind"] == "alarm" else "tasks", j["title"], intro)
+            c["created"] = c["messages"][0]["ts"] = j.get("created") or time.time()
+            dur = int((j.get("finished") or 0) - (j.get("started") or 0)) if j.get("finished") and j.get("started") else None
+            c["messages"].append({"role": "assistant", "text": j.get("output") or "", "ts": j.get("finished") or time.time(), "job": j["id"],
+                                  "status": j["status"], "duration": dur, "result": run_result(j.get("output") or "") if j["status"] == "completed" else "failed",
+                                  **({"error": j["error"][:500]} if j.get("error") and j["status"] != "completed" else {})})
+            c["updated"] = j.get("finished") or c["created"]
+            with chat_lock:
+                save_chat(j["login"], c)
+            j["chat"], changed = c["id"], True
+        except Exception as ex:  # noqa: BLE001
+            log("backfill", j.get("id"), ex)
+    if changed:
+        with jobs_lock:
+            save_jobs()
 
 
 def start_job(kind, sess, title, prompt, conv=None, task=None, alarm=None, chat=None):
@@ -1142,11 +1228,11 @@ def run_job(jid):
                 if not ahead:
                     break
                 jobs_lock.wait(10)
-    skey = f"icc-chat-{j['login']}-{j.get('chat') or j['conv']}" if j["kind"] == "chat" else f"icc-task-{jid}"
+    skey = f"icc-chat-{j['login']}-{j['chat']}" if j.get("chat") else f"icc-chat-{j['login']}-{j['conv']}" if j["kind"] == "chat" else f"icc-task-{jid}"
     try:
         r = hermes("POST", "/v1/runs", {"input": j["prompt"]}, headers={"X-Hermes-Session-Key": skey})
         j["run_id"], j["status"], j["started"] = r.get("run_id"), "running", time.time()
-        if j["kind"] == "chat" and j.get("chat"):
+        if j.get("chat"):
             with chat_lock:
                 c = load_chat(j["login"], j["chat"])
                 if c:
@@ -1192,6 +1278,13 @@ def run_job(jid):
                         name = ev.get("event", "")
                         if name == "message.delta":
                             j["output"] += ev.get("delta", "")
+                        elif name == "tool.started":
+                            j.setdefault("steps", []).append({"tool": str(ev.get("tool") or "")[:60], "preview": str(ev.get("preview") or "")[:240], "t": time.time()})
+                        elif name == "tool.completed" and j.get("steps"):
+                            st_ = next((x for x in reversed(j["steps"]) if x["tool"] == ev.get("tool") and "ok" not in x), None)
+                            if st_:
+                                st_["ok"] = str(ev.get("error")).lower() not in ("true", "1")
+                                st_["dur"] = ev.get("duration")
                         if name == "approval.request" and AUTO_APPROVE:  # AI-first: runs started from ICC have full access
                             ch = ev.get("choices") or ["once"]
                             choice = "session" if "session" in ch else "once"
@@ -1201,6 +1294,7 @@ def run_job(jid):
                             except Exception as ex:
                                 log("approve failed", ex)
                         _push_event(j, {k: v for k, v in ev.items() if k in ("event", "delta", "tool", "preview", "duration", "error", "text", "command", "description", "auto_approved", "output", "timestamp", "seq")})
+                        chat_progress(j)
                         if name.startswith("run.") and name[4:] in TERMINAL:
                             status = name[4:]
                             if ev.get("output"):
@@ -1215,6 +1309,8 @@ def run_job(jid):
             time.sleep(3)
         try:
             st = hermes("GET", f"/v1/runs/{j['run_id']}")
+            if not j.get("output") and st.get("output"):
+                j["output"] = st["output"]
             if st.get("status") in TERMINAL:
                 status = st["status"]
                 j["output"] = st.get("output") or j["output"]
@@ -1664,7 +1760,11 @@ class H(BaseHTTPRequestHandler):
                     return self.send(409, {"error": "The task changed in Git meanwhile — reload the Planner."})
                 prompt = TASK_PROMPT.format(agent=assistant_name(), name=s["n"], user=s["u"], context=ctx,
                                             **{k: (t.get(k) or "—") for k in ("section", "prio", "status", "due", "owner", "title", "details")})
-                j = start_job("task", s, t["title"], prompt, task={"i": i, "title": t["title"], "section": t["section"]})
+                intro = f"**Planner task:** {t['title']}  \n**Section:** {t.get('section') or '—'} · **Priority:** {t.get('prio') or '—'} · **Owner:** {t.get('owner') or '—'}" + \
+                        (f"\n\n{t['details']}" if t.get("details") else "")
+                c = run_chat(s, "tasks", t["title"], intro)
+                j = start_job("task", s, t["title"], prompt, task={"i": i, "title": t["title"], "section": t["section"]}, chat=c["id"])
+                attach_job(s, c, j)
                 return self.send(202, public_job(j))
             m = re.fullmatch(r"/papi/hermes/jobs/([0-9a-f]{12})/answer", p)
             if m:  # answer the agent's question (clarify) or an approval prompt
@@ -1801,7 +1901,11 @@ class H(BaseHTTPRequestHandler):
                 levels = ["no priority (informational)", "P3 low: plan a fix", "P2 high: act today", "P1 critical: outage, act now"]
                 prompt = ALARM_PROMPT.format(agent=assistant_name(), name=s["n"], user=s["u"], title=a["title"], level=levels[a["level"]], site=a["site"] or "—",
                                              kind=a["kind"] or "other", why=a["why"] or "—", entry=entry, context=ctx)
-                j = start_job("alarm", s, f"Alarm: {a['title']}", prompt, alarm=a)
+                intro = (f"**Alarm:** {a['title']}  \n**Priority:** {levels[a['level']]} · **Site:** {a['site'] or '—'}  \n"
+                         f"**Reason:** {a['why'] or '—'}\n\n{assistant_name()} checks and fixes it; the report ends with *What went wrong · Diagnosis · Fix · Result*.")
+                c = run_chat(s, "alarms", f"Alarm: {a['title']}", intro)
+                j = start_job("alarm", s, f"Alarm: {a['title']}", prompt, alarm=a, chat=c["id"])
+                attach_job(s, c, j)
                 return self.send(202, public_job(j))
             return self.send(404, {"error": "not found"})
         except LookupError as ex:
@@ -1882,6 +1986,7 @@ def main():
     log(f"ICC {VERSION} · auth: {','.join(PROVIDERS)} · agent: {HERMES or 'none'} · metrics: {METRICS_URL or 'none'}")
     if "local" in PROVIDERS and not local_users():
         log("WARNING: local sign-in is enabled but there are no users (set ICC_ADMIN_USER + ICC_ADMIN_PASSWORD or mount ICC_USERS_FILE)")
+    backfill_run_chats()
     if HERMES:
         threading.Thread(target=watch_inputs, daemon=True).start()
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
