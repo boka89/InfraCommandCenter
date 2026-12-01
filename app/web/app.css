@@ -30,8 +30,8 @@
   --l1-ink: #f0d260; --l2-ink: #f5a55a; --l3-ink: #f07a70; --l0-ink: #3fbf6f;
   --nav-on: #9db7ef; --nav-on-ink: #141618; --thead: #171a1f;
 }
-[data-theme="dark"] nav a.active, [data-theme="dark"] nav a.active i { background: var(--nav-on); color: var(--nav-on-ink); }
-[data-theme="dark"] nav a.active .badge, [data-theme="dark"] nav a.active b { color: var(--nav-on-ink); }
+[data-theme="dark"] nav a.active { background: color-mix(in srgb, var(--accent) 13%, transparent); color: #fff; font-weight: 700; }
+[data-theme="dark"] nav a.active i { color: var(--accent); }
 [data-theme="dark"] .tbl th { background: var(--thead); color: var(--fg); }
 [data-theme="dark"] .pill.ok { background: #1e2e2b; border-color: transparent; }
 [data-theme="dark"] .tabs a.on { color: var(--fg); border-bottom-color: var(--accent); }
@@ -807,3 +807,29 @@ button.stop-btn .ic-svg { width: 16px; height: 16px; }
 .job-stopbar .faint { font-size: 12.5px; }
 [data-theme="dark"] nav a { color: var(--fg); }
 [data-theme="dark"] nav a i { color: var(--muted); }
+
+/* Hermes sidebar: folder, Alarms and Planner-runs icons in the New chat blue */
+.hx-folder .hx-t .ic-svg { color: var(--accent-bg); }
+[data-theme="dark"] .hx-folder .hx-t .ic-svg { color: #3b6ff0; }
+
+/* collapse toggle */
+.side-toggle { display: flex; align-items: center; gap: 12px; width: 100%; margin: 6px 0 0; padding: 7px 10px; background: transparent; border: 0; border-radius: var(--r-sm); color: var(--faint); font-size: 13px; text-align: left; }
+.side-toggle:hover { background: var(--hover); color: var(--fg); }
+.side-toggle .ic-svg { width: 20px; height: 20px; margin: 0 2px; }
+nav a { position: relative; }
+
+/* collapsed sidebar: icons only */
+@media (min-width: 861px) {
+  .side, main { transition: width .18s var(--ease), margin-left .18s var(--ease); }
+  .side-min .side { width: 68px; padding: 14px 8px; overflow-x: hidden; }
+  .side-min main { margin-left: 68px; }
+  .side-min .brand { justify-content: center; padding: 2px 0 14px; }
+  .side-min .brand > span, .side-min .nl, .side-min .scope-btn .hb-main, .side-min .scope-btn .sp, .side-min .scope-btn > .ic-svg:last-child,
+  .side-min #updated, .side-min #hermes-mini, .side-min #icc-ver, .side-min .health-btn > span:not(.lvl):not([class*="dot"]):not(.st), .side-min .health-btn > .ic-svg,
+  .side-min .user-btn .hb-main, .side-min .user-btn .sp, .side-min .user-btn .faint { display: none; }
+  .side-min .logo { width: 40px; height: 40px; }
+  .side-min .scope-btn, .side-min nav a, .side-min .side-toggle, .side-min .health-btn, .side-min .user-btn { justify-content: center; padding-left: 0; padding-right: 0; }
+  .side-min .side-toggle .ic-svg { transform: scaleX(-1); }
+  .side-min nav a .nav-count { position: absolute; top: 2px; right: 4px; margin: 0; font-size: 10px; padding: 1px 5px; }
+  .side-min .health-btn .lvl i { margin: 0; }
+}

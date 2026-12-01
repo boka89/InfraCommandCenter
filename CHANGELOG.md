@@ -2,6 +2,15 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.7-alpha] — 2026-12-01
+
+### Added
+- The left menu can be collapsed to icons only ("Collapse menu" under the menu items); the choice is remembered per browser. Collapsed, the menu items show their name as a tooltip, the incident badge keeps its priority chip and the Hermes count sits on the icon.
+
+### Changed
+- Dark theme: the selected menu item is a subtle blue tint with a blue icon instead of a solid pale-blue block.
+- Hermes sidebar: folder, Alarms and Planner-runs icons use the New chat blue.
+
 ## [0.4.6-alpha] — 2026-12-01
 
 ### Fixed

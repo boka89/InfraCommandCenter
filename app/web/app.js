@@ -9,6 +9,15 @@ const S = { inv: null, m: {}, docs: null, changelog: null, todo: null, updated: 
             f: { q: "", site: "all", type: "all", status: "all", view: "table", area: "all", prio: "all", pview: "board" }, range: "6h" };
 let DOCS = ""; // MkDocs site of the organisation (icc.yaml links.docs), optional
 const ICC = () => (S.invAll && S.invAll.icc) || {};
+/* collapsible sidebar (icons only), remembered per browser */
+const sideMin = (on) => {
+  document.documentElement.classList.toggle("side-min", on);
+  localStorage.setItem("sideMin", on ? "1" : "0");
+  const b = document.getElementById("side-toggle");
+  if (b) { b.title = on ? "Expand the menu" : "Collapse the menu"; b.querySelector(".nl").textContent = on ? "Expand menu" : "Collapse menu"; }
+};
+sideMin(localStorage.getItem("sideMin") === "1");
+document.addEventListener("click", (e) => { if (e.target.closest("#side-toggle")) sideMin(!document.documentElement.classList.contains("side-min")); });
 const AGENT = () => (ICC().assistant || {}).name || "Hermes";
 const repoFile = (n) => ((ICC().repo || {}).files || {})[n] || { path: n, url: "" };
 const repoLink = (n, label) => { const f = repoFile(n); return f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${label || esc(f.path)}${icon("external", "xs")}</a>` : `<span class="mono">${esc(f.path)}</span>`; };
