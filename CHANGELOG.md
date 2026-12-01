@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.3.3-alpha] — 2026-12-01
+
+### Fixed
+- An ICC restart (upgrade, pod move) no longer leaves running Hermes chats stuck on "running". ICC keeps following runs the agent is still working on, continuing the event stream where it stopped (the position is saved in the chat), so steps and the final answer still land in the chat. Runs that had not started yet are marked interrupted, and their chat shows it.
+
 ## [0.3.2-alpha] — 2026-12-01
 
 ### Changed

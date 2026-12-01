@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.3.2-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.3.3-alpha")
 E = os.environ.get
 
 
@@ -1003,6 +1003,8 @@ def chat_progress(j, force=False):
                 m["text"] = j.get("output") or ""
                 m["steps"] = (j.get("steps") or [])[-120:]
                 m["started"] = j.get("started")
+                if j.get("eid"):
+                    m["eid"] = j["eid"]
                 for k in ("todos", "thinking"):
                     if j.get(k):
                         m[k] = j[k]
@@ -1025,6 +1027,7 @@ def chat_finished(j):
                 m["duration"] = int((j.get("finished") or time.time()) - (j.get("started") or j.get("created") or time.time()))
                 m["started"], m["finished"] = j.get("started"), j.get("finished")
                 m.pop("thinking", None)
+                m.pop("eid", None)
                 if j.get("todos"):
                     m["todos"] = j["todos"]
                 if j.get("kind") in ("alarm", "task"):
@@ -1284,7 +1287,12 @@ def run_job(jid):
         save_jobs()
     if j["kind"] in ("task", "alarm"):
         notify(f"▶️ **{assistant_name()} started {'fixing an alarm' if j['kind'] == 'alarm' else 'a Planner task'}** (ICC, by {j['user']}): **{j['title']}**")
-    last_id, status = None, None
+    stream_job(j)
+
+
+def stream_job(j, last_id=None):
+    """follow the run's event stream until it is terminal, then finish the job (resumable via Last-Event-ID)"""
+    jid, status = j["id"], None
     for attempt in range(30):  # reconnect the SSE stream until the run is terminal
         try:
             h = {"Authorization": f"Bearer {HERMES_KEY}", "Accept": "text/event-stream"}
@@ -1296,7 +1304,7 @@ def run_job(jid):
                 for raw in resp:
                     line = raw.decode("utf-8", "replace").rstrip("\r\n")
                     if line.startswith("id:"):
-                        last_id = line[3:].strip()
+                        last_id = j["eid"] = line[3:].strip()
                     elif line.startswith("data:"):
                         data.append(line[5:].lstrip())
                     elif line == "" and data:
@@ -1379,6 +1387,35 @@ def run_job(jid):
         mins = int((j["finished"] - (j["started"] or j["finished"])) / 60)
         notify(f"{icon} **{'Alarm fix' if j['kind'] == 'alarm' else 'Planner task'} {j['status']}** ({mins} min): **{j['title']}**\n\n{(j['output'] or j['error'])[:1500]}"
                + (f"\n\n<{PUBLIC_URL}/#/{'alarms' if j['kind'] == 'alarm' else 'planner'}>" if PUBLIC_URL else ""))
+
+
+def resume_jobs():
+    """after a restart: keep following runs the agent is still working on (their chats stay live);
+    runs that never started are marked interrupted, and their chat shows it"""
+    for j in [x for x in JOBS.values() if x.get("status") not in TERMINAL]:
+        m = None
+        if j.get("chat"):
+            c = load_chat(j.get("login") or "", j["chat"]) or {}
+            m = next((x for x in c.get("messages") or [] if x.get("job") == j["id"]), None)
+        if HERMES and j.get("run_id"):
+            try:
+                st = hermes("GET", f"/v1/runs/{j['run_id']}", timeout=8) or {}
+            except Exception:  # noqa: BLE001 — agent not reachable now: stream_job retries
+                st = {}
+            if m and m.get("eid"):  # continue after the last event seen; without a position the stream replays from the start
+                j["output"], j["steps"] = m.get("text") or "", m.get("steps") or []
+                if m.get("todos"):
+                    j["todos"] = m["todos"]
+            else:
+                j["output"], j["steps"] = "", []
+            j["status"] = "running"
+            log("resuming run", j["id"], j["run_id"], st.get("status") or "?")
+            threading.Thread(target=stream_job, args=(j, (m or {}).get("eid")), daemon=True).start()
+            continue
+        j.update(status="interrupted", error="ICC restarted before the run started", finished=time.time())
+        chat_finished(j)
+    with jobs_lock:
+        save_jobs()
 
 
 def alarm_entry(kind, item_id):
@@ -2022,8 +2059,6 @@ def main():
         try:
             for k, v in json.load(open(JOBS_FILE)).items():
                 v["events"] = []
-                if v.get("status") not in TERMINAL:
-                    v["status"], v["error"] = "interrupted", "ICC restarted"
                 JOBS[k] = v
         except Exception as ex:
             log("jobs.json unreadable", ex)
@@ -2037,6 +2072,7 @@ def main():
     if "local" in PROVIDERS and not local_users():
         log("WARNING: local sign-in is enabled but there are no users (set ICC_ADMIN_USER + ICC_ADMIN_PASSWORD or mount ICC_USERS_FILE)")
     backfill_run_chats()
+    resume_jobs()
     if HERMES:
         threading.Thread(target=watch_inputs, daemon=True).start()
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
