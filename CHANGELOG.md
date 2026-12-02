@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.12-alpha] — 2026-12-01
+
+### Fixed
+- Kubernetes view: long PVC names are shortened (full name on hover) so the State and Used columns stay visible; an ArgoCD app is listed once even while a sync briefly leaves two status series.
+
 ## [0.4.11-alpha] — 2026-12-01
 
 ### Fixed

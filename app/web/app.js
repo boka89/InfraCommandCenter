@@ -587,7 +587,7 @@ PAGES.k8s = () => {
   if (ks && !inSiteStrict(ks)) return hero("Kubernetes &amp; GitOps", `There is no Kubernetes cluster at ${esc(siteName(S.site))}.`, []) + `<div class="card"><div class="empty">Nothing to show for this scope. <a href="#" data-site="${esc(ks)}">Switch to ${esc(siteName(ks))}</a> or <a href="#/devices">see the devices</a>.</div></div>`;
   if (!(S.m.k8sReady || []).length && !(S.m.argo || []).length && !(S.m.lh || []).length) return hero("Kubernetes &amp; GitOps", "No Kubernetes metrics yet.", []) + `<div class="card"><div class="empty">ICC reads kube-state-metrics, node-exporter, ArgoCD and Longhorn metrics from the metrics backend. Scrape them (see docs/monitoring.md) and mark your cluster nodes with <code>k8s: &lt;node name&gt;</code> in inventory.yaml.</div></div>`;
   const nodes = S.inv.nodes.filter((n) => n.k8s);
-  const apps = (S.m.argo || []).map((a) => argo(a.metric.name)).sort((a, b) => a.name.localeCompare(b.name));
+  const apps = [...new Set((S.m.argo || []).map((a) => a.metric.name))].map((n) => argo(n)).sort((a, b) => a.name.localeCompare(b.name));
   const lh = (S.m.lh || []).map((v) => ({ pvc: v.metric.pvc, ns: v.metric.pvc_namespace, vol: v.metric.volume, node: v.metric.node, r: v.v,
     size: mv("lhSize", (m) => m.volume === v.metric.volume), used: mv("lhUsed", (m) => m.volume === v.metric.volume) }));
   const lhName = ["unknown", "healthy", "degraded", "faulted"];
@@ -605,7 +605,7 @@ PAGES.k8s = () => {
       </tbody></table></div>
     <div class="card pad0 scroll"><div class="title" style="padding:14px 16px 0"><h2>Longhorn volumes</h2>${L.longhorn ? `<a href="${esc(L.longhorn)}" target="_blank" rel="noopener">Longhorn${icon("external", "xs")}</a>` : ""}</div>
       <table class="tbl"><thead><tr><th>PVC</th><th>Namespace</th><th>State</th><th>Used</th></tr></thead><tbody>
-      ${lh.sort((a, b) => b.r - a.r).map((v) => `<tr><td><b>${esc(v.pvc || v.vol)}</b></td><td class="mono sub">${esc(v.ns || "")}</td><td><span class="pill ${lhCls[v.r] || ""}">${lhName[v.r] || v.r}</span></td><td class="num">${v.size ? bar(v.used / v.size) + gib(v.used) + " / " + gib(v.size) : "—"}</td></tr>`).join("") || '<tr><td colspan="4" class="faint">No Longhorn metrics yet (scrape job longhorn).</td></tr>'}
+      ${lh.sort((a, b) => b.r - a.r).map((v) => `<tr><td class="lh-pvc"><b title="${esc(v.pvc || v.vol)}">${esc(v.pvc || v.vol)}</b></td><td class="mono sub">${esc(v.ns || "")}</td><td><span class="pill ${lhCls[v.r] || ""}">${lhName[v.r] || v.r}</span></td><td class="num">${v.size ? bar(v.used / v.size) + gib(v.used) + " / " + gib(v.size) : "—"}</td></tr>`).join("") || '<tr><td colspan="4" class="faint">No Longhorn metrics yet (scrape job longhorn).</td></tr>'}
       </tbody></table></div>
   </div>
   <div class="card" style="margin-top:16px"><div class="title"><h2>Pod restarts (24 h)</h2></div>
