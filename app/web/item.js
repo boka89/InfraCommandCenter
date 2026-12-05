@@ -6,9 +6,31 @@
   const find = (id) => { const I = S.invAll || S.inv; const n = I.nodes.find((x) => x.id === id); return n ? { it: n, node: true } : { it: I.services.find((x) => x.id === id), node: false }; };
   const itemAlarms = (id) => alerts().filter((a) => a.id === id);
   const itemRuns = (id) => (S.hermes || []).filter((j) => j.kind === "alarm" && j.alarm && j.alarm.id === id);
+  /* which changelog entries are about this item: its name, id, short host name (pxmx02), IP, Kubernetes/Windows
+     names, Proxmox guest id ("VM 131", "LXC 2002"), host names in a service's description; ranges like "k3sn01–03"
+     are expanded; cluster-wide K3s changes of the item's site count for every K3s node there */
+  const rxEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const expandRanges = (t) => t.replace(/\b([a-z][a-z0-9]*?)(\d{2})\s*(?:[–—-]|\/|,\s*)\s*(\d{2})\b/g, (m, p, a, b) => {
+    const x = +a, y = +b; if (y <= x || y - x > 20) return m;
+    return Array.from({ length: y - x + 1 }, (_, i) => p + String(x + i).padStart(2, "0")).join(" ");
+  });
+  const itemKeys = (it) => {
+    const k = new Set([it.name, it.id, it.k8s, it.win, it.ip].filter(Boolean).map((x) => String(x).toLowerCase()));
+    for (const x of [it.name, it.id]) { const s = String(x || "").toLowerCase().split("-")[0]; if (s.length >= 4 && /\d/.test(s)) k.add(s); }
+    const g = /^(qemu|lxc)\/(\d+)$/.exec(it.pve || "");
+    if (g) for (const w of g[1] === "qemu" ? ["vm", "qemu"] : ["lxc", "ct", "container"]) k.add(`${w} ${g[2]}`);
+    for (const h of String(it.desc || "").match(/\b[A-Za-z]+\d+-[A-Za-z]+\b/g) || []) k.add(h.toLowerCase());
+    for (const x of [it.ns, it.namespace, it.app]) if (x && String(x).length > 3) k.add(String(x).toLowerCase());
+    return [...k].filter((x) => x.length > 2);
+  };
   const itemChanges = (it) => {
-    const keys = [it.name, it.id].filter(Boolean).map((k) => k.toLowerCase()).filter((k) => k.length > 2);
-    return (S.changelog || []).filter((e) => { const t = (e.summary || "").replace(/<[^>]+>/g, " ").toLowerCase(); return keys.some((k) => t.includes(k)); });
+    const rx = new RegExp(`(^|[^a-z0-9.])(${itemKeys(it).map(rxEsc).join("|")})(?![a-z0-9]|\\.\\d)`, "i");
+    const site = it.site && (S.invAll || S.inv).sites.find((s) => s.id === it.site);
+    const k3sRx = it.k8s && site ? new RegExp(`\\b${rxEsc(site.name)}\\b[^.;]{0,40}\\bk3s\\b|\\bk3s\\b[^.;]{0,40}\\b${rxEsc(site.name)}\\b`, "i") : null;
+    return (S.changelog || []).filter((e) => {
+      const t = expandRanges((e.summary || "").replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/g, " ").toLowerCase());
+      return rx.test(t) || (k3sRx && k3sRx.test(t));
+    });
   };
   window.itemLink = (id, label) => `<a href="#/item?id=${encodeURIComponent(id)}">${label}</a>`;
 
@@ -141,7 +163,7 @@
   }
   function changesTab(it) {
     const ch = itemChanges(it);
-    return `<div class="card">${ch.length ? `<ul class="list">${ch.slice(0, 40).map((e) => `<li><span class="when">${esc(e.ts.slice(0, 10))}</span><div>${e.summary} ${e.href ? (e.href.startsWith("#/") ? `<a href="${esc(e.href)}" aria-label="Details">${icon("docs", "xs")}</a>` : `<a href="${esc(e.href)}" target="_blank" rel="noopener" aria-label="Details">${icon("external", "xs")}</a>`) : ""}</div></li>`).join("")}</ul>`
+    return `<div class="card">${ch.length ? `<ul class="list">${ch.slice(0, 40).map((e) => `<li><span class="when">${chgChip(e)}<br>${esc(e.ts.slice(0, 10))}</span><div>${e.summary} ${e.href ? (e.href.startsWith("#/") ? `<a href="${esc(e.href)}" aria-label="Details">${icon("docs", "xs")}</a>` : `<a href="${esc(e.href)}" target="_blank" rel="noopener" aria-label="Details">${icon("external", "xs")}</a>`) : ""}</div></li>`).join("")}</ul>`
       : `<div class="empty">No changelog entry mentions <b>${esc(it.name)}</b>.</div>`}</div>`;
   }
   function docsTab(it) {

@@ -2,6 +2,15 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.4.13-alpha] — 2026-12-05
+
+### Added
+- **Change numbers.** Every changelog entry gets a number (`CHG-0001` = oldest, counted in time order so numbers stay stable as changes are added). Shown on the Changelog, the Overview's recent changes and item pages; click one to open just that change (`#/changelog?n=42`); the filter accepts `CHG-42`, `#42` or `42`.
+
+### Fixed
+- Switching the scope (site) on the Hermes page changed the site but the page and the selector only updated after a reload.
+- Item pages › Changes found only entries that named the item exactly. Now also: the short host name (`pxmx02`), IP, Kubernetes/Windows node name, Proxmox guest (`VM 131`, `LXC 2002`), host names in a service's description, ranges such as `k3sn01–03`, and cluster-wide K3s changes of the item's site for every K3s node there.
+
 ## [0.4.12-alpha] — 2026-12-01
 
 ### Fixed

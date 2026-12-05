@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.4.12-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.4.13-alpha")
 E = os.environ.get
 
 
@@ -584,6 +584,10 @@ def read_changelog():
         if lm:
             href, summary = lm.group(1), summary[:lm.start()].strip()
         out.append({"author": m.group(1), "ts": m.group(2), "summary": summary, "href": resolve_link(href, "changelog.md") if href else None})
+    # change numbers: CHG-1 is the oldest entry; counted in time order, so they stay the same as new changes are added
+    order = sorted(range(len(out)), key=lambda i: (out[i]["ts"].replace("T", " ").rstrip("Z"), -i))
+    for n, i in enumerate(order, 1):
+        out[i]["n"] = n
     return out
 
 

@@ -135,7 +135,7 @@ function scopeInv() {
   const nodeOk = (n) => S.siteSet.has(n.site) && (!bld || nodeBld(n) === bld) && (!floor || n.floor === floor);
   S.inv = { ...a, sites: a.sites.filter((s) => S.siteSet.has(s.id)), nodes: a.nodes.filter(nodeOk), services: a.services.filter((x) => S.siteSet.has(x.site) && (!bld || svcBld(x) === bld) && !floor) };
 }
-function setScope(k, id) { S.scope = k === "all" ? { k } : { k, id }; localStorage.setItem("scope", JSON.stringify(S.scope)); for (const x in SITE_RX) delete SITE_RX[x]; scopeInv(); $("#scope-pop")?.remove(); render(); }
+function setScope(k, id) { S.scope = k === "all" ? { k } : { k, id }; localStorage.setItem("scope", JSON.stringify(S.scope)); for (const x in SITE_RX) delete SITE_RX[x]; scopeInv(); $("#scope-pop")?.remove(); S.forceRender = true; render(); }
 function setSite(id) { setScope(id === "all" ? "all" : "site", id); }
 const SITE_RX = {}; // site -> regexp of its site code + host short names (for changelog / docs tagging)
 function siteRx() {
@@ -468,7 +468,7 @@ PAGES.overview = () => {
 ${ovCap()}${ovK8s()}
     <div class="card">
       <div class="title"><h2>Recent changes</h2><a href="#/changelog">All</a></div>
-      ${S.changelog ? `<ul class="list">${S.changelog.slice(0, 5).map((e) => `<li><span class="when">${esc(e.ts.slice(0, 10))}</span><div>${trim(e.summary, 170)} ${e.href ? (e.href.startsWith("#/") ? `<a href="${esc(e.href)}" aria-label="Details">${icon("docs", "xs")}</a>` : `<a href="${esc(e.href)}" target="_blank" rel="noopener" aria-label="Details">${icon("external", "xs")}</a>`) : ""}</div></li>`).join("")}</ul>` : '<div class="faint">loading…</div>'}
+      ${S.changelog ? `<ul class="list">${S.changelog.slice(0, 5).map((e) => `<li><span class="when">${chgChip(e)}<br>${esc(e.ts.slice(0, 10))}</span><div>${trim(e.summary, 170)} ${e.href ? (e.href.startsWith("#/") ? `<a href="${esc(e.href)}" aria-label="Details">${icon("docs", "xs")}</a>` : `<a href="${esc(e.href)}" target="_blank" rel="noopener" aria-label="Details">${icon("external", "xs")}</a>`) : ""}</div></li>`).join("")}</ul>` : '<div class="faint">loading…</div>'}
     </div>
     <div class="card">
       <div class="title"><h2>Planner · top priorities</h2><a href="#/planner">Planner</a></div>
@@ -698,17 +698,20 @@ function openTask(i) {
     <p style="margin-top:16px">${repoLink("planner.md")}</p>`;
   $("#drawer").hidden = false;
 }
+const chgId = (e) => (e && e.n ? `CHG-${String(e.n).padStart(4, "0")}` : "");
+const chgChip = (e) => (e && e.n ? `<a class="chg" href="#/changelog?n=${e.n}" title="Change ${chgId(e)}">${chgId(e)}</a>` : "");
 const entrySites = (e) => (e._sites ??= sitesOf(e.summary.replace(/<[^>]+>/g, " ")));
 const inSiteAny = (e) => S.site === "all" || !entrySites(e).length || entrySites(e).includes(S.site);
 const siteTags = (e) => (entrySites(e).length ? entrySites(e).map(sitePill).join("") : '<span class="pill idle" title="not site-specific">all sites</span>');
 PAGES.changelog = () => {
-  const q = S.f.q.toLowerCase();
-  const items = (S.changelog || []).filter((e) => inSiteAny(e) && (!q || (e.summary + e.author + e.ts).toLowerCase().includes(q)));
+  const q = S.f.q.toLowerCase().trim(), qn = (q.match(/^(?:chg-?|#)?0*(\d+)$/) || [])[1];
+  const pick = route().params.n;
+  const items = (S.changelog || []).filter((e) => pick ? String(e.n) === pick : inSiteAny(e) && (!q || (qn && String(e.n) === qn) || (chgId(e) + " " + e.summary + e.author + e.ts).toLowerCase().includes(q)));
   let lastDay = "";
   return `${(() => { const all = S.changelog || []; const now = Date.now(); const ago = (d) => all.filter(inSiteAny).filter((e) => now - Date.parse(e.ts.replace(" ", "T")) < d * 86400000).length;
   const allS = all.filter(inSiteAny); return hero("Changelog", `Every infrastructure change, newest first — from ${repoLink("changelog.md")} in Git.`, [[allS.length, "changes"], [ago(1), "last 24 h"], [ago(7), "last 7 days"], [allS[0] ? allS[0].ts.slice(0, 10) : "—", "latest"], [new Set(allS.map((e) => e.author)).size, "authors"]]); })()}
-  <div class="filters"><input type="search" id="q" placeholder="Filter changes…" value="${esc(S.f.q)}"><span class="sp"></span><span class="faint">${items.length} entries</span></div>
-  <div class="card"><ul class="tl">${items.map((e) => { const dt = new Date(e.ts.replace(" ", "T")); const day = dayKey(dt); const h = day !== lastDay ? `<li class="day">${esc(dt.toLocaleDateString(undefined, { timeZone: S_TZ, weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</li>` : ""; lastDay = day; return `${h}<li><div class="meta">${esc(fmtTime(dt))} · ${esc(e.author)} ${siteTags(e)}</div><div>${e.summary}</div>${e.href ? (e.href.startsWith("#/") ? `<a href="${esc(e.href)}">Details</a>` : `<a href="${esc(e.href)}" target="_blank" rel="noopener">Details${icon("external", "xs")}</a>`) : ""}</li>`; }).join("") || '<li class="faint">${S.changelog ? "No changes recorded yet. Add lines to changelog.md (or ask the AI to do it with every change)." : "loading…"}</li>'}</ul></div>`;
+  <div class="filters"><input type="search" id="q" placeholder="Filter changes or CHG number…" value="${esc(S.f.q)}">${pick ? `<a class="btn ghost" href="#/changelog">Show all changes</a>` : ""}<span class="sp"></span><span class="faint">${items.length} entries</span></div>
+  <div class="card"><ul class="tl">${items.map((e) => { const dt = new Date(e.ts.replace(" ", "T")); const day = dayKey(dt); const h = day !== lastDay ? `<li class="day">${esc(dt.toLocaleDateString(undefined, { timeZone: S_TZ, weekday: "short", year: "numeric", month: "short", day: "numeric" }))}</li>` : ""; lastDay = day; return `${h}<li><div class="meta">${chgChip(e)}${esc(fmtTime(dt))} · ${esc(e.author)} ${siteTags(e)}</div><div>${e.summary}</div>${e.href ? (e.href.startsWith("#/") ? `<a href="${esc(e.href)}">Details</a>` : `<a href="${esc(e.href)}" target="_blank" rel="noopener">Details${icon("external", "xs")}</a>`) : ""}</li>`; }).join("") || '<li class="faint">${S.changelog ? "No changes recorded yet. Add lines to changelog.md (or ask the AI to do it with every change)." : "loading…"}</li>'}</ul></div>`;
 };
 
 /* ---------------- drawer ---------------- */

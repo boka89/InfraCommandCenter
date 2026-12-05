@@ -843,3 +843,8 @@ nav a { position: relative; }
 .k8s-ver { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; font-size: 12.5px; }
 .k8s-ver .pill { font-family: var(--mono); font-size: 12px; }
 .lh-pvc { max-width: 260px; } .lh-pvc b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* change numbers */
+a.chg { display: inline-block; font: 700 11.5px/1.5 var(--mono); padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }
+a.chg:hover { text-decoration: none; background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.tl .meta a.chg { margin-right: 2px; }
