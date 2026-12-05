@@ -22,7 +22,7 @@ import yaml
 import icc_docs
 import icc_ipam
 
-VERSION = os.environ.get("ICC_VERSION", "0.4.13-alpha")
+VERSION = os.environ.get("ICC_VERSION", "0.5.0-alpha")
 E = os.environ.get
 
 
@@ -107,7 +107,8 @@ def log(*a):
 # per-file overrides (repo-relative paths) for repositories that keep these files elsewhere
 FILE_OVERRIDES = {"icc.yaml": E("ICC_INSTANCE_FILE", ""), "inventory.yaml": E("ICC_INVENTORY_FILE", ""), "structure.yaml": E("ICC_STRUCTURE_FILE", ""),
                   "planner.md": E("ICC_PLANNER_FILE", ""), "changelog.md": E("ICC_CHANGELOG_FILE", ""),
-                  "networks.yaml": E("ICC_NETWORKS_FILE", "")}
+                  "networks.yaml": E("ICC_NETWORKS_FILE", ""), "access.yaml": E("ICC_ACCESS_FILE", ""),
+                  "access-status.yaml": E("ICC_ACCESS_STATUS_FILE", "")}
 SETTINGS_DIR = E("ICC_SETTINGS_DIR", "").strip("/")
 ICONS_DIR = E("ICC_ICONS_DIR", "").strip("/")   # extra service icons in the config repo (default: <config path>/icons)
 ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ico": "image/x-icon"}
@@ -311,15 +312,17 @@ def ldap_login(user, password):
                 last = c.result.get("description") or "bind failed"
                 continue
             uf = escape_filter_chars(user)
+            ax = access_signin()
+            groups = [LDAP_GROUP] + ax["groups"] if LDAP_GROUP else []
             if LDAP_MODE == "ad":
                 flt = "(&(objectCategory=person)(objectClass=user)(sAMAccountName=%s)(!(userAccountControl:1.2.840.113556.1.4.803:=2))" % uf
-                if LDAP_GROUP:
-                    flt += "(memberOf:1.2.840.113556.1.4.1941:=%s)" % escape_filter_chars(LDAP_GROUP)
+                if groups and user.lower() not in ax["users"]:
+                    flt += "(|%s)" % "".join("(memberOf:1.2.840.113556.1.4.1941:=%s)" % escape_filter_chars(g) for g in groups)
                 flt += ")"
             else:
                 flt = LDAP_FILTER.replace("{user}", uf)
-                if LDAP_GROUP:
-                    flt = "(&%s(memberOf=%s))" % (flt, escape_filter_chars(LDAP_GROUP))
+                if groups and user.lower() not in ax["users"]:
+                    flt = "(&%s(|%s))" % (flt, "".join("(memberOf=%s)" % escape_filter_chars(g) for g in groups))
             c.search(LDAP_BASE, flt, attributes=[LDAP_NAME_ATTR])
             ent = c.entries[0] if c.entries else None
             if not ent:
@@ -394,12 +397,15 @@ def oidc_finish(handler, code, st):
     groups = claims.get(OIDC_GROUPS_CLAIM) or []
     if isinstance(groups, str):
         groups = [groups]
-    if OIDC_GROUPS and not set(groups) & set(OIDC_GROUPS):
-        raise PermissionError("not in an allowed group")
     login = str(claims.get(OIDC_USER_CLAIM) or claims.get("email") or claims.get("sub") or "").lower()
     login = re.sub(r"[^a-z0-9._@-]", "_", login)[:64]
     if not login:
         raise PermissionError("no user name claim")
+    ax = access_signin()
+    if OIDC_GROUPS and not set(groups) & set(OIDC_GROUPS + ax["groups"]) and login not in ax["users"]:
+        raise PermissionError("not in an allowed group")
+    if login in ax["blocked"]:
+        raise PermissionError("access removed on the Access page")
     return login, str(claims.get("name") or login)
 
 
@@ -751,6 +757,162 @@ def edit_todo(sess, op, body):
     raise RuntimeError("Git push failed twice, try again.")
 
 
+# ------------------------------------------------------------------ access: who can use the AI agent, what it can reach
+# access.yaml (Git) is the wanted state. ICC applies the ICC sign-in part itself; the agent host applies the rest
+# (scripts/hermes_access_sync.py: Discord allow-list, disabled toolsets) and commits what it applied and what the
+# agent can reach to access-status.yaml.
+_acc_cache = {}
+DISCORD_ID = re.compile(r"\d{15,21}")
+TOOLSET_RX = re.compile(r"[a-z][a-z0-9_-]{1,40}")
+
+
+def _acc_file(name):
+    f = fp(name)
+    try:
+        st = os.stat(f)
+    except FileNotFoundError:
+        return {}
+    key = (st.st_mtime_ns, st.st_size)
+    c = _acc_cache.get(name)
+    if c and c[0] == key:
+        return c[1]
+    try:
+        with open(f, encoding="utf-8") as fh:
+            d = yaml.safe_load(fh) or {}
+    except Exception as ex:
+        log("access", name, ex)
+        d = {}
+    _acc_cache[name] = (key, d if isinstance(d, dict) else {})
+    return _acc_cache[name][1]
+
+
+def read_access():
+    d = _acc_file("access.yaml")
+    ppl = d.get("people") or {}
+    icc = ppl.get("icc") or {}
+    low = lambda xs: sorted({str(x).strip().lower() for x in xs or [] if str(x).strip()})
+    return {"people": {"discord": [{"id": str(x.get("id")), "name": str(x.get("name") or ""), "added": str(x.get("added") or ""), "by": str(x.get("by") or "")}
+                                   for x in ppl.get("discord") or [] if isinstance(x, dict) and DISCORD_ID.fullmatch(str(x.get("id")))],
+                       "icc": {"groups": [str(g) for g in icc.get("groups") or [] if str(g).strip()], "users": low(icc.get("users")), "blocked": low(icc.get("blocked"))}},
+            "agent": {"disabledToolsets": sorted({str(t) for t in (d.get("agent") or {}).get("disabledToolsets") or [] if TOOLSET_RX.fullmatch(str(t))}),
+                      # documented access the host cannot discover (vault accounts, API users, service accounts…); edited in Git
+                      "systems": [{k: str(x.get(k) or "") for k in ("name", "how", "scope", "where")} for x in (d.get("agent") or {}).get("systems") or []
+                                  if isinstance(x, dict) and x.get("name")]},
+            "exists": bool(d)}
+
+
+def access_signin():
+    i = read_access()["people"]["icc"]
+    return {"groups": i["groups"], "users": i["users"], "blocked": i["blocked"]}
+
+
+def access_view():
+    a = read_access()
+    st = _acc_file("access-status.yaml")
+    applied = st.get("applied") or {}
+    want_d = sorted(x["id"] for x in a["people"]["discord"])
+    want_t = a["agent"]["disabledToolsets"]
+    return {"access": a, "status": st, "file": rp("access.yaml"), "statusFile": rp("access-status.yaml"),
+            "pending": {"discord": bool(st) and sorted(str(x) for x in applied.get("discord") or []) != want_d,
+                        "toolsets": bool(st) and sorted(applied.get("disabledToolsets") or []) != want_t},
+            "signin": {"providers": PROVIDERS, "admin": (E("ICC_ADMIN_USER") or "").lower(), "localUsers": sorted(local_users()),
+                       "ldapGroup": LDAP_GROUP if "ldap" in PROVIDERS else "", "ldapUrls": len(LDAP_URLS) if "ldap" in PROVIDERS else 0,
+                       "oidcGroups": OIDC_GROUPS if "oidc" in PROVIDERS else [], "agent": bool(HERMES)},
+            "history": git_history(rp("access.yaml"), 12)}
+
+
+ACCESS_HEAD = """# Access to the AI agent (Hermes): who can use it and what it may use. Edited on the ICC Access page; every
+# change is a commit. people.icc is applied by ICC at sign-in; people.discord and agent.disabledToolsets are applied
+# on the agent host by hermes_access_sync.py, which reports back in access-status.yaml.
+"""
+
+
+def edit_access(sess, b):
+    """b: {op: add|remove, kind: discord|group|user|block|toolset, value, name}"""
+    op, kind = str(b.get("op") or ""), str(b.get("kind") or "")
+    val = clean(b.get("value"), 300).strip()
+    name = clean(b.get("name"), 60).strip()
+    if op not in ("add", "remove") or kind not in ("discord", "group", "user", "block", "toolset"):
+        raise ValueError("op")
+    if kind == "discord" and not DISCORD_ID.fullmatch(val):
+        raise ValueError("A Discord user ID is the 17–20 digit number (Discord › Settings › Advanced › Developer mode, then right-click the user › Copy User ID).")
+    if kind in ("user", "block") and not re.fullmatch(r"[a-z0-9._@-]{1,64}", val.lower()):
+        raise ValueError("Use the sign-in name (e.g. jdoe).")
+    if kind == "group" and not re.fullmatch(r"[^\n\r()*\\]{2,300}", val):
+        raise ValueError("Use the group's distinguished name (CN=…,OU=…,DC=…) or the SSO group name.")
+    if kind == "toolset" and not TOOLSET_RX.fullmatch(val):
+        raise ValueError("toolset")
+    if kind in ("user", "block"):
+        val = val.lower()
+    if kind == "block" and op == "add":
+        if val == sess["u"]:
+            raise ValueError("You cannot remove your own access.")
+        if val == (E("ICC_ADMIN_USER") or "").lower():
+            raise ValueError("The break-glass admin cannot be removed here.")
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = {}
+            try:
+                with open(fp("access.yaml"), encoding="utf-8") as fh:
+                    raw = yaml.safe_load(fh) or {}
+            except FileNotFoundError:
+                pass
+            ppl = raw.setdefault("people", {}) or {}
+            raw["people"] = ppl
+            disc = ppl.setdefault("discord", []) or []
+            icc = ppl.setdefault("icc", {}) or {}
+            ppl["discord"], ppl["icc"] = disc, icc
+            ag = raw.setdefault("agent", {}) or {}
+            raw["agent"] = ag
+            lists = {"group": icc.setdefault("groups", []), "user": icc.setdefault("users", []), "block": icc.setdefault("blocked", []),
+                     "toolset": ag.setdefault("disabledToolsets", [])}
+            if kind == "discord":
+                cur = next((x for x in disc if str(x.get("id")) == val), None)
+                if op == "add":
+                    if cur:
+                        raise ValueError("This Discord user already has access.")
+                    disc.append({"id": val, "name": name or val, "added": time.strftime("%Y-%m-%d"), "by": sess["n"]})
+                    what = f"Discord user {name or val} ({val}) can now use {assistant_name()}"
+                else:
+                    if not cur:
+                        raise ValueError("Not in the list.")
+                    if len(disc) == 1:
+                        raise ValueError("At least one Discord user must keep access (an empty list would leave the agent unmanaged).")
+                    disc.remove(cur)
+                    name = cur.get("name") or val
+                    what = f"Discord user {name} ({val}) can no longer use {assistant_name()}"
+            else:
+                lst = lists[kind]
+                lst[:] = [x for x in lst if x is not None]
+                has = any(str(x).lower() == val.lower() for x in lst)
+                if op == "add":
+                    if has:
+                        raise ValueError("Already in the list.")
+                    lst.append(val)
+                else:
+                    if not has:
+                        raise ValueError("Not in the list.")
+                    lst[:] = [x for x in lst if str(x).lower() != val.lower()]
+                what = {("group", "add"): f"group {val} may sign in to ICC (and use {assistant_name()})",
+                        ("group", "remove"): f"group {val} removed from the extra ICC sign-in groups",
+                        ("user", "add"): f"user {val} may sign in to ICC (and use {assistant_name()})",
+                        ("user", "remove"): f"user {val} removed from the extra ICC sign-in users",
+                        ("block", "add"): f"ICC access removed for {val}",
+                        ("block", "remove"): f"ICC access restored for {val}",
+                        ("toolset", "add"): f"{assistant_name()} toolset {val} switched off",
+                        ("toolset", "remove"): f"{assistant_name()} toolset {val} switched on"}[(kind, op)]
+            os.makedirs(os.path.dirname(fp("access.yaml")) or ".", exist_ok=True)
+            with open(fp("access.yaml"), "w", encoding="utf-8") as fh:
+                fh.write(ACCESS_HEAD + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=200))
+            changelog_add(sess, f"Access: {what} (via the ICC Access page).")
+            if commit_push(sess, f"access: {what} (by {sess['u']} via ICC)", [rp("access.yaml"), rp("changelog.md")]):
+                log("access", op, kind, val, "by", sess["u"])
+                _acc_cache.clear()
+                return access_view()
+    raise RuntimeError("Git push failed twice, try again.")
+
+
 # ------------------------------------------------------------------ config files + history (read-only in the UI)
 def changelog_add(sess, text):
     """add a high-level line at the top of the changelog (same format as the agent writes)"""
@@ -775,7 +937,8 @@ def config_files():
             ("Changelog", rp("changelog.md"), "Infrastructure changes, newest first"),
             ("Docs", DOCS_DIR or rp("docs"), "Documentation pages (Markdown, shown on the Docs page)"),
             ("User settings", rp("settings/users"), "Per-user settings (theme, time zone)"),
-            ("Hermes folders", rp("settings/hermes"), "Per-user chat folders/projects and their instructions")]
+            ("Hermes folders", rp("settings/hermes"), "Per-user chat folders/projects and their instructions"),
+            ("Access", rp("access.yaml"), "Who can use the AI agent and what it may use (Access page)")]
     for x in icc_cfg().get("configFiles") or []:  # extra repo paths to show (e.g. Helm values of the platform)
         if x.get("path"):
             base.append((str(x.get("name") or x["path"]), str(x["path"]).strip("/"), str(x.get("desc") or "")))
@@ -1622,6 +1785,8 @@ class H(BaseHTTPRequestHandler):
 
     def sess(self):
         s = unsign(cookies(self.headers.get("Cookie")).get(COOKIE))
+        if s and "u" in s and s["u"] in access_signin()["blocked"]:
+            return None
         return s if s and "u" in s else None
 
     def need(self):
@@ -1739,6 +1904,10 @@ class H(BaseHTTPRequestHandler):
                 with git_lock:
                     repo_sync()
                     return self.send(200, {"entries": read_changelog()})
+            if p == "/papi/access":
+                with git_lock:
+                    repo_sync()
+                    return self.send(200, access_view())
             if p == "/papi/todo":
                 with git_lock:
                     repo_sync()
@@ -1965,12 +2134,15 @@ class H(BaseHTTPRequestHandler):
                     user = user.split("@")[0] if LDAP_MODE == "ad" else user
                     name, why = ldap_login(user, pw)
                     via = "ldap"
+                if name and user in access_signin()["blocked"]:
+                    name, why = None, "blocked"
                 if not name:
                     FAILS[ip].append(time.time())
                     log("login failed", user, ip, why)
-                    reason = why if why in ("not in group", "invalid", "unknown") else "directory unreachable"
+                    reason = why if why in ("not in group", "invalid", "unknown", "blocked") else "directory unreachable"
                     audit("signin-failed", user, ip=ip, why=reason)
-                    msg = "You are not in the group allowed to use ICC." if why == "not in group" else \
+                    msg = "Your access to ICC was removed." if why == "blocked" else \
+                          "You are not in the group allowed to use ICC." if why == "not in group" else \
                           "Wrong username or password." if why in ("invalid", "unknown") else "The directory server is not reachable."
                     return self.send(401, {"error": msg})
                 log("login ok", user, via, ip)
@@ -1989,6 +2161,11 @@ class H(BaseHTTPRequestHandler):
             b = self.body(400_000 if p == "/papi/avatar" else 65536)
             if p == "/papi/todo":
                 return self.send(200, {"tasks": edit_todo(s, "create", b)})
+            if p == "/papi/access":
+                try:
+                    return self.send(200, edit_access(s, b))
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
             if p == "/papi/ipam/apply":  # Git -> UniFi (selected drift items)
                 ids = [str(x) for x in (b.get("ids") or [])][:200]
                 if not ids or b.get("confirm") is not True:

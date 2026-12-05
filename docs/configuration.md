@@ -114,3 +114,9 @@ extraEnv:
 ```
 
 See `example/config/networks.yaml` for every field.
+
+
+## Access {#access}
+
+`access.yaml` (override the path with `ICC_ACCESS_FILE`) is the wanted access to the AI agent. It is edited on the **Access** page.
+`access-status.yaml` (`ICC_ACCESS_STATUS_FILE`) is written by `scripts/hermes_access_sync.py` on the agent host. See [Access page](access.md).

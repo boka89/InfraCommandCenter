@@ -15,6 +15,7 @@
 - **Changelog**: what changed and when, plus an admin activity log of who changed, ran or signed in to what.
 - **Docs**: your documentation as Markdown in the same Git repository: page tree, full-text search, Mermaid diagrams, edit in place (every save is a commit).
 - **AI chat**: Hermes Agent with folders/projects and per-folder instructions. It changes configuration through Git commits under your name.
+- **Access**: who can use the AI agent (Discord users, ICC sign-in groups/users) and what the agent can use on its host (Kubernetes, SSH keys, credentials, toolsets). Add or remove access in the UI. Every change is a commit, and the agent host applies it.
 
 ## Design principles
 
@@ -38,7 +39,7 @@ open http://localhost:8080/   # sign in as admin
 ### Kubernetes (Helm)
 
 ```bash
-helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.4.13-alpha \
+helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.5.0-alpha \
   -n icc --create-namespace \
   --set ingress.enabled=true --set ingress.host=icc.example.com
 kubectl -n icc get secret icc-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
@@ -57,7 +58,7 @@ Both start with an **example configuration** (ACME Ltd, 2 sites) in a local Git 
 - [Install on Kubernetes](docs/install-kubernetes.md) · [Install with Docker](docs/install-docker.md)
 - [Sign-in: local, LDAP / AD, OIDC](docs/auth.md)
 - [Monitoring: bundled or bring your own](docs/monitoring.md)
-- [AI operator: Hermes Agent](docs/ai-hermes.md)
+- [AI operator: Hermes Agent](docs/ai-hermes.md) · [Access page](docs/access.md)
 - [Secrets and Vaultwarden](docs/secrets.md)
 - [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 

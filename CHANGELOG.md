@@ -2,6 +2,15 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.5.0-alpha] — 2026-12-05
+
+### Added
+- **Access page** (menu bottom): who can use the AI agent and what the agent can use, with add/remove. Wanted state in `access.yaml` (Git; every change a commit + changelog line, History card).
+  - Discord: allowed Discord user IDs, applied on the agent host (`DISCORD_ALLOWED_USERS`, gateway restart). The last user cannot be removed.
+  - ICC sign-in: deployment rules shown read-only; extra directory/SSO groups and users, and "remove a user's access" (sign-in refused, open sessions end at once). Applied by ICC.
+  - Agent host report: Kubernetes contexts, SSH keys and hosts, credential variable names (never values), GitHub CLI accounts, toolsets with the channels they are enabled in; toolsets can be switched off/on (`agent.disabled_toolsets`). Documented access (`agent.systems`) for accounts the host cannot discover.
+- `scripts/hermes_access_sync.py`: runs on the agent host (systemd timer), applies `access.yaml`, reports to `access-status.yaml`. Docs: `docs/access.md`. Test: `tests/access_sync_test.py` (CI).
+
 ## [0.4.13-alpha] — 2026-12-05
 
 ### Added

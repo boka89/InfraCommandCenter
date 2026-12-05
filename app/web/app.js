@@ -862,7 +862,8 @@ async function boot() {
   render();
   await Promise.allSettled([loadMetrics(), loadDocs()]);
   render();
-  setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden) render(); }, 30000);
+  setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden
+    && !(current === "access" && document.activeElement?.closest?.("#app form"))) render(); }, 30000);
   setInterval(async () => { await loadDocs(); }, 10 * 60000);
 }
 boot();
