@@ -58,9 +58,9 @@
     const kinds = anyGroup ? ["group", "user", "block"] : ["block"]; if (!kinds.includes(A.form.kind)) A.form.kind = kinds[0];
     return `<div class="card"><div class="title"><h2>ICC sign-in</h2><span class="pill ok" title="ICC applies this itself at sign-in">applied by ICC</span></div>
       <p class="muted acc-note">Everyone who can sign in to ICC can chat with ${esc(agentName())} on the ${esc(agentName())} page and manage this page. Rules from the deployment are shown for reference; change them in the Helm values.</p>
-      <table class="tbl acc-tbl"><thead><tr><th>Type</th><th>Who</th><th>Source</th><th></th></tr></thead><tbody>
-      ${rows.map(([t, w, src, key]) => `<tr><td>${esc(t)}</td><td class="acc-who"><b title="${esc(w)}">${esc(w)}</b></td><td class="faint">${esc(src)}</td><td class="num">${key === "deploy" ? '<span class="faint">deployment</span>' : rmBtn(key)}</td></tr>`).join("")}
-      ${blocked.map(([t, w, src, key]) => `<tr class="acc-blocked"><td><span class="pill bad">${esc(t)}</span></td><td class="acc-who"><b>${esc(w)}</b></td><td class="faint">${esc(src)}</td><td class="num">${rmBtn(key, "Restore")}</td></tr>`).join("")}
+      <table class="tbl acc-tbl acc-fixed"><thead><tr><th style="width:24%">Type</th><th>Who</th><th style="width:118px"></th></tr></thead><tbody>
+      ${rows.map(([t, w, src, key]) => `<tr><td>${esc(t)}</td><td class="acc-who"><b title="${esc(w)}">${esc(w)}</b><div class="sub">${esc(src)}</div></td><td class="num">${key === "deploy" ? '<span class="faint">deployment</span>' : rmBtn(key)}</td></tr>`).join("")}
+      ${blocked.map(([t, w, src, key]) => `<tr class="acc-blocked"><td><span class="pill bad">${esc(t)}</span></td><td class="acc-who"><b>${esc(w)}</b><div class="sub">${esc(src)}</div></td><td class="num">${rmBtn(key, "Restore")}</td></tr>`).join("")}
       </tbody></table>
       <form class="acc-add" data-acc-form="icc"><select id="acc-kind">
           ${anyGroup ? `<option value="group" ${A.form.kind === "group" ? "selected" : ""}>Allow a group</option><option value="user" ${A.form.kind === "user" ? "selected" : ""}>Allow a user (outside the groups)</option>` : ""}

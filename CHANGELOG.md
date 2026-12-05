@@ -2,6 +2,11 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.5.1-alpha] — 2026-12-05
+
+### Fixed
+- Access page: the ICC sign-in table no longer overflows its card with long group DNs (source shown under the name).
+
 ## [0.5.0-alpha] — 2026-12-05
 
 ### Added

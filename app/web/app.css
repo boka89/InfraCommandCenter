@@ -872,3 +872,5 @@ button.acc-confirm { background: #d93a3a; color: #fff; border: 1px solid #d93a3a
 .acc-blocked b { text-decoration: line-through; }
 .acc-used { white-space: nowrap; } .acc-used .pill + .pill { margin-left: 3px; }
 .acc-more { margin-top: 10px; } .acc-more summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+.acc-fixed { table-layout: fixed; } .acc-fixed .acc-who { max-width: none; } .acc-fixed td.num { white-space: normal; }
+.acc-tbl .acc-confirm + .ghost { margin-top: 4px; }
