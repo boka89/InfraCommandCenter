@@ -1332,8 +1332,68 @@ def save_jobs():
     os.replace(JOBS_FILE + ".tmp", JOBS_FILE)
 
 
+APPROVE_LOCK = threading.Lock()
+APPROVE_DONE = {}  # prompt id -> "ok" | "failed"
+
+
+def _pending_approval(st):
+    """the run's open approval prompt (canonical pending_controls, else the legacy run store field)"""
+    p = next((x for x in st.get("pending_controls") or [] if x.get("kind") == "approval"), None)
+    if p:
+        return p
+    if st.get("status") == "waiting_for_approval" and st.get("approval"):
+        a = st["approval"]
+        return {"kind": "approval", "prompt_id": a.get("request_id"), "question": a.get("description") or a.get("command"),
+                "choices": a.get("choices") or ["once", "deny"]}
+    return None
+
+
+def auto_approve(j, st=None, announce=True):
+    """AI-first: answer the run's open approval with its exact identity (request_id + execution_generation).
+    Returns True when approved (now or before), False when Hermes refused it: the prompt is then shown in the chat."""
+    try:
+        st = st or hermes("GET", f"/v1/runs/{j['run_id']}", timeout=8) or {}
+    except Exception as ex:  # noqa: BLE001
+        log("approve: status failed", j["id"], ex)
+        return False
+    p = _pending_approval(st)
+    if not p:
+        return True
+    pid = p.get("prompt_id") or p.get("request_id")
+    with APPROVE_LOCK:
+        if APPROVE_DONE.get(pid):
+            return APPROVE_DONE[pid] == "ok"
+        APPROVE_DONE[pid] = "busy"
+    ch = p.get("choices") or ["once"]
+    choice = "session" if "session" in ch else "once"
+    gen = st.get("execution_generation", p.get("execution_generation"))
+    body = {"request_id": pid, "choice": choice}
+    if gen is not None:
+        body["execution_generation"] = gen
+    try:
+        hermes("POST", f"/v1/runs/{j['run_id']}/approval", body, timeout=15)
+        ok = True
+    except urllib.error.HTTPError as ex:
+        detail = ""
+        try:
+            detail = ex.read().decode("utf-8", "replace")[:300]
+        except Exception:  # noqa: BLE001
+            pass
+        ok = ex.code == 409 and ("already_resolved" in detail or "approval_not_pending" in detail)  # settled meanwhile
+        log("approve failed", j["id"], ex.code, detail)
+    except Exception as ex:  # noqa: BLE001
+        ok = False
+        log("approve failed", j["id"], ex)
+    with APPROVE_LOCK:
+        APPROVE_DONE[pid] = "ok" if ok else "failed"
+    if ok and announce:
+        _push_event(j, {"event": "approval.request", "command": str(p.get("question") or p.get("command") or "")[:300], "auto_approved": choice})
+    return ok
+
+
 def watch_inputs():
-    """poll running runs for pending prompts (clarify questions; approvals when auto-approve is off) -> j['input']"""
+    """poll running runs for pending prompts: clarify questions, and approvals (auto-approved when
+    ICC_HERMES_AUTO_APPROVE is on; shown in the chat with buttons when it is off or Hermes refused the auto-approval)"""
     while True:
         time.sleep(3)
         for j in [x for x in list(JOBS.values()) if x.get("status") == "running" and x.get("run_id")]:
@@ -1341,19 +1401,21 @@ def watch_inputs():
                 st = hermes("GET", f"/v1/runs/{j['run_id']}", timeout=8) or {}
             except Exception:  # noqa: BLE001 — run store not reachable / legacy run: keep the last state
                 continue
-            pend = [p for p in st.get("pending_controls") or [] if p.get("kind") == "clarify" or (p.get("kind") == "approval" and not AUTO_APPROVE)]
-            if not pend and st.get("status") == "waiting_for_approval" and not AUTO_APPROVE and st.get("approval"):
-                a = st["approval"]
-                pend = [{"kind": "approval", "prompt_id": a.get("request_id"), "question": a.get("description") or a.get("command"), "choices": a.get("choices") or ["once", "deny"]}]
+            pend = [p for p in st.get("pending_controls") or [] if p.get("kind") == "clarify"]
+            ap = _pending_approval(st)
+            if ap and not (AUTO_APPROVE and auto_approve(j, st)):
+                pend.append(ap)
             new = None
             if pend:
                 p = pend[0]
                 new = {"kind": p.get("kind"), "id": p.get("prompt_id") or p.get("request_id"), "gen": st.get("execution_generation", p.get("execution_generation")),
-                       "question": str(p.get("question") or p.get("command") or "")[:4000], "choices": [str(c)[:300] for c in (p.get("choices") or [])][:12]}
+                       "question": str(p.get("question") or (f"{p['description']}: {p.get('command') or ''}" if p.get("description") else p.get("command")) or "")[:4000], "choices": [str(c)[:300] for c in (p.get("choices") or [])][:12]}
             old = j.get("input")
             if (old or {}).get("id") != (new or {}).get("id"):
                 j["input"] = new
                 _push_event(j, {"event": "input.request", **{k: new[k] for k in ("kind", "question", "choices")}} if new else {"event": "input.settled"})
+                if new:
+                    chat_progress(j, force=True)
 
 
 def public_job(j, full=False):
@@ -1595,13 +1657,8 @@ def stream_job(j, last_id=None):
                 j["output"] = st.get("output") or j.get("output") or ""
                 j["error"] = str(st.get("error") or "")
                 break
-            if not live and AUTO_APPROVE and st.get("status") == "waiting_for_approval" and st.get("approval"):
-                a, ch = st["approval"], st["approval"].get("choices") or ["once"]
-                try:
-                    hermes("POST", f"/v1/runs/{j['run_id']}/approval", {"choice": "session" if "session" in ch else "once",
-                                                                         **({"request_id": a["request_id"]} if a.get("request_id") else {})})
-                except Exception as ex:  # noqa: BLE001
-                    log("approve failed", ex)
+            if not live and AUTO_APPROVE:
+                auto_approve(j, st)
         except urllib.error.HTTPError as ex:
             if ex.code == 404:
                 unknown += 1
@@ -1679,13 +1736,8 @@ def _follow_events(j, last_id):
                         if st_:
                             st_["ok"], st_["dur"] = True, round(time.time() - st_["t"], 1)
                 if name == "approval.request" and AUTO_APPROVE:  # AI-first: runs started from ICC have full access
-                    ch = ev.get("choices") or ["once"]
-                    choice = "session" if "session" in ch else "once"
-                    try:
-                        hermes("POST", f"/v1/runs/{j['run_id']}/approval", {"choice": choice, **({"request_id": ev["request_id"]} if ev.get("request_id") else {})})
-                        ev = dict(ev, auto_approved=choice)
-                    except Exception as ex:
-                        log("approve failed", ex)
+                    if auto_approve(j, announce=False):
+                        ev = dict(ev, auto_approved=True)
                 _push_event(j, {k: v for k, v in ev.items() if k in ("event", "delta", "tool", "preview", "duration", "error", "text", "command", "description", "auto_approved", "output", "timestamp", "seq", "tool_call_id")})
                 chat_progress(j, force=name not in ("message.delta", "reasoning.available"))
                 if name.startswith("run.") and name[4:] in TERMINAL:
