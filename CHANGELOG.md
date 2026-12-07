@@ -2,6 +2,12 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.5.2-alpha] — 2026-12-07
+
+### Fixed
+- **Hermes approvals:** auto-approval (`ICC_HERMES_AUTO_APPROVE=true`) failed on current Hermes (HTTP 400), so commands that need approval timed out after a minute and the prompt was never shown. ICC now answers with the run's exact identity (`request_id` + `execution_generation` from `pending_controls`), from the live stream and the 3 s status poll, once per prompt.
+- If Hermes refuses an auto-approval, the approval card (once / deny / session / always) now appears in the chat instead of nothing. The card also shows the agent's reason next to the command.
+
 ## [0.5.1-alpha] — 2026-12-05
 
 ### Fixed
