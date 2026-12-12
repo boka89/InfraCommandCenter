@@ -17,7 +17,9 @@
 #               certificate's name to the endpoint. Without it, Apple profiles carry a PKCS#12 made by ICC instead.
 #
 # Existing PKI, add SCEP to its ca.json (writes <ca.json>.new; put it into the icc-pki-ca Secret, restart step-ca):
-#   scripts/icc_pki_init.sh --add-scep ./ca.json --webhook-url https://icc-sd.icc.svc.cluster.local:8444 --public-url https://icc.example.com
+#   scripts/icc_pki_init.sh --add-scep ./ca.json --ca-dir ./cluster --webhook-url https://icc-sd.icc.svc.cluster.local:8444 --public-url https://icc.example.com
+#   --ca-dir: folder with intermediate_ca.crt, intermediate_ca_key and password (the CA Secret's files); signs the RA
+#             certificate iPhones and iPads require in the SCEP GetCACert answer.
 #
 # Output (<out>):
 #   offline/   root_ca.crt + root_ca_key (encrypted). Move to offline storage; needed only to re-sign the intermediate.
@@ -25,7 +27,7 @@
 #              delete it after creating the Secrets.
 set -euo pipefail
 
-NAME="" DNS="" PUBLIC_URL="" OUT="./icc-pki" PROV="icc" WEBHOOK="" ADD_SCEP="" SCEP_PROV="icc-scep"
+NAME="" DNS="" PUBLIC_URL="" OUT="./icc-pki" PROV="icc" WEBHOOK="" ADD_SCEP="" SCEP_PROV="icc-scep" CA_DIR=""
 ROOT_YEARS=20 INT_YEARS=10 MAX_DAYS=730 DEFAULT_DAYS=365
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,6 +38,7 @@ while [ $# -gt 0 ]; do
     --provisioner) PROV="$2"; shift 2 ;;
     --webhook-url) WEBHOOK="${2%/}"; shift 2 ;;
     --add-scep) ADD_SCEP="$2"; shift 2 ;;
+    --ca-dir) CA_DIR="$2"; shift 2 ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -65,19 +68,35 @@ print(json.dumps({"type": "SCEP", "name": name, "includeRoot": True, "minimumPub
                       {"name": "icc-notify", "url": hook + "/scep/notify", "kind": "NOTIFYING", "certType": "X509"}]}}))
 PY
 }
+# iOS requires the GetCACert response to carry a dedicated RA certificate first (SecSCEPValidateCACertMessage):
+# sign an RSA RA key/cert with the intermediate; it becomes the SCEP provisioner's decrypter.
+scep_ra() {  # $1 dir with intermediate_ca.crt, intermediate_ca_key, password; $2 name -> $1/.scep-ra-{key,cert}.pem
+  openssl req -new -newkey rsa:2048 -nodes -keyout "$1/.scep-ra-key.pem" -subj "/CN=$SCEP_PROV RA ${2:-ICC}" -out "$1/.scep-ra.csr" 2>/dev/null
+  openssl x509 -req -in "$1/.scep-ra.csr" -CA "$1/intermediate_ca.crt" -CAkey "$1/intermediate_ca_key" -passin file:"$1/password" \
+    -set_serial "0x$(openssl rand -hex 16)" -days $((INT_YEARS * 365)) -out "$1/.scep-ra-cert.pem" \
+    -extfile <(printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\n') 2>/dev/null
+  rm -f "$1/.scep-ra.csr"
+  [ -s "$1/.scep-ra-cert.pem" ] || { echo "could not sign the SCEP RA certificate with $1/intermediate_ca_key" >&2; exit 1; }
+}
 if [ -n "$ADD_SCEP" ]; then
   [ -f "$ADD_SCEP" ] && [ -n "$WEBHOOK" ] && [ -n "$PUBLIC_URL" ] || { echo "usage: $0 --add-scep CA.JSON --webhook-url URL --public-url URL" >&2; exit 2; }
   case "$WEBHOOK" in https://*) ;; *) echo "--webhook-url must be https:// (step-ca only calls HTTPS webhooks)" >&2; exit 2 ;; esac
   command -v python3 >/dev/null || { echo "missing: python3" >&2; exit 1; }
+  umask 077
   scep_json "$PUBLIC_URL" "$WEBHOOK" > "$ADD_SCEP.scep.tmp"
-  python3 - "$ADD_SCEP" "$ADD_SCEP.scep.tmp" <<'PY'
-import json, sys
-cfg = json.load(open(sys.argv[1])); prov = json.load(open(sys.argv[2]))
+  if [ -n "$CA_DIR" ]; then scep_ra "$CA_DIR" "$NAME"
+  else echo "warning: no --ca-dir, so no RA certificate: iPhones and iPads refuse SCEP without one (Macs and other clients work)" >&2; fi
+  python3 - "$ADD_SCEP" "$ADD_SCEP.scep.tmp" "$CA_DIR" <<'PY'
+import base64, json, os, sys
+cfg = json.load(open(sys.argv[1])); prov = json.load(open(sys.argv[2])); d = sys.argv[3]
+if d and os.path.exists(f"{d}/.scep-ra-cert.pem"):
+    prov["decrypterCertificate"] = base64.b64encode(open(f"{d}/.scep-ra-cert.pem", "rb").read()).decode()
+    prov["decrypterKeyPEM"] = base64.b64encode(open(f"{d}/.scep-ra-key.pem", "rb").read()).decode()
 ps = [p for p in cfg["authority"]["provisioners"] if not (p.get("type") == "SCEP" and p.get("name") == prov["name"])]
 cfg["authority"]["provisioners"] = ps + [prov]
 json.dump(cfg, open(sys.argv[1] + ".new", "w"), indent=2)
 PY
-  rm -f "$ADD_SCEP.scep.tmp"
+  rm -f "$ADD_SCEP.scep.tmp" ${CA_DIR:+"$CA_DIR/.scep-ra-key.pem" "$CA_DIR/.scep-ra-cert.pem"}
   echo "Wrote $ADD_SCEP.new with the SCEP provisioner $SCEP_PROV (webhooks at $WEBHOOK). Replace ca.json in the CA Secret and restart step-ca."
   exit 0
 fi
@@ -107,12 +126,7 @@ step certificate create "$NAME Intermediate CA" "$C/intermediate_ca.crt" "$C/int
   --ca "$O/root_ca.crt" --ca-key "$O/root_ca_key" --ca-password-file "$O/.root-password" --password-file "$C/password"
 rm -f "$O/.root-password"
 cp "$O/root_ca.crt" "$C/root_ca.crt"
-# iOS requires the GetCACert response to carry a dedicated RA certificate first (SecSCEPValidateCACertMessage):
-# create a signed RA key/cert and add it to the SCEP provisioner as its decrypter.
-openssl req -new -newkey rsa:2048 -nodes -keyout "$C/.scep-ra-key.pem" -subj "/CN=$PROV RA $NAME" -out "$C/.scep-ra.csr" 2>/dev/null
-openssl x509 -req -in "$C/.scep-ra.csr" -CA "$C/intermediate_ca.crt" -CAkey "$C/intermediate_ca_key" -passin file:"$C/password" \
-  -CAcreateserial -days $((INT_YEARS * 365)) -out "$C/.scep-ra-cert.pem" \
-  -extfile <(printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\n') 2>/dev/null
+[ -n "$WEBHOOK" ] && scep_ra "$C" "$NAME"
 
 # JWK provisioner for ICC: ICC signs one-time tokens with this EC key to issue and revoke certificates
 openssl ecparam -name prime256v1 -genkey -noout -out "$C/provisioner.key.tmp"
@@ -171,7 +185,7 @@ if os.path.exists(f"{c}/.scep.json"):
     cfg["authority"]["provisioners"].append(scep)
 json.dump(cfg, open(f"{c}/ca.json", "w"), indent=2)
 PY
-rm -f "$C/.prov.pub.json" "$C/.prov.priv.json" "$C/.scep.json"
+rm -f "$C/.prov.pub.json" "$C/.prov.priv.json" "$C/.scep.json" "$C/.scep-ra-key.pem" "$C/.scep-ra-cert.pem"
 
 cat <<EOF
 

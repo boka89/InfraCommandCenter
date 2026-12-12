@@ -220,6 +220,18 @@ def part2(tmp):
     cfg = json.load(open(os.path.join(c, "ca.json")))
     check("ca.json has the SCEP provisioner with both webhooks", [p["type"] for p in cfg["authority"]["provisioners"]] == ["JWK", "SCEP"]
           and [w["kind"] for w in cfg["authority"]["provisioners"][1]["options"]["webhooks"]] == ["SCEPCHALLENGE", "NOTIFYING"])
+    sp = cfg["authority"]["provisioners"][1]
+    ra = base64.b64decode(sp.get("decrypterCertificate", "")) if sp.get("decrypterCertificate") else b""
+    check("SCEP provisioner has an RA (decrypter) certificate signed by the intermediate, no key files left behind",
+          ra and subprocess.run(["openssl", "verify", "-CAfile", f"{c}/root_ca.crt", "-untrusted", f"{c}/intermediate_ca.crt", "/dev/stdin"], input=ra,
+                                capture_output=True).returncode == 0 and not [f for f in os.listdir(c) if f.startswith(".scep") or f.endswith(".srl")], os.listdir(c))
+    old = dict(cfg, authority=dict(cfg["authority"], provisioners=cfg["authority"]["provisioners"][:1]))
+    json.dump(old, open(os.path.join(tmp, "old-ca.json"), "w"))
+    r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "icc_pki_init.sh"), "--add-scep", os.path.join(tmp, "old-ca.json"), "--ca-dir", c,
+                        "--webhook-url", "https://icc:8444", "--public-url", "https://icc.example.com"], capture_output=True, text=True)
+    new = json.load(open(os.path.join(tmp, "old-ca.json.new"))) if r.returncode == 0 else {}
+    check("--add-scep --ca-dir adds the provisioner with its RA certificate", r.returncode == 0
+          and new["authority"]["provisioners"][1].get("decrypterKeyPEM") and not [f for f in os.listdir(c) if f.startswith(".scep")], r.stderr[-300:])
     cfg.update(root=f"{c}/root_ca.crt", crt=f"{c}/intermediate_ca.crt", key=f"{c}/intermediate_ca_key", address=f"127.0.0.1:{REAL['ca']}",
                insecureAddress=f"127.0.0.1:{REAL['scep']}", db={"type": "badgerv2", "dataSource": os.path.join(tmp, "db")})
     json.dump(cfg, open(os.path.join(tmp, "ca.json"), "w"))

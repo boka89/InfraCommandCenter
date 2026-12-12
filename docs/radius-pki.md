@@ -173,7 +173,7 @@ scripts/icc_pki_init.sh --name "ACME" --dns icc-ca.icc.svc.cluster.local --publi
   --webhook-url https://icc-sd.icc.svc.cluster.local:8444
 ```
 
-Existing PKI: `scripts/icc_pki_init.sh --add-scep ./ca.json --webhook-url https://icc-sd.icc.svc.cluster.local:8444 --public-url https://icc.example.com` writes `ca.json.new` with the provisioner; put it into the CA Secret as `ca.json` and restart step-ca. Then:
+Existing PKI: `scripts/icc_pki_init.sh --add-scep ./ca.json --ca-dir ./cluster --webhook-url https://icc-sd.icc.svc.cluster.local:8444 --public-url https://icc.example.com` writes `ca.json.new` with the provisioner. `--ca-dir` is a folder with the CA Secret's `intermediate_ca.crt`, `intermediate_ca_key` and `password`: the script signs the SCEP RA (decrypter) certificate with it, which iPhones and iPads require in the GetCACert answer; put it into the CA Secret as `ca.json` and restart step-ca. Then:
 
 ```yaml
 # values.yaml
