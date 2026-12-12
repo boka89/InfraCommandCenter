@@ -70,6 +70,7 @@ c, dns, url, prov, max_days, def_days = sys.argv[1:7]
 pub = json.load(open(f"{c}/.prov.pub.json"))
 pub["kid"] = open(f"{c}/provisioner.kid").read().strip()
 # Device certificates: client auth only (a device cert must not pass as the RADIUS server), CRL + issuer URL.
+# ICC asks for a server certificate (RADIUS servers) with the token claim icc_kind=server; only ICC holds the provisioner key.
 template = """{
   "subject": {{ toJson .Subject }},
   "sans": {{ toJson .SANs }},
@@ -78,7 +79,11 @@ template = """{
 {{- else }}
   "keyUsage": ["digitalSignature"],
 {{- end }}
+{{- if eq (print .Token.icc_kind) "server" }}
+  "extKeyUsage": ["serverAuth"],
+{{- else }}
   "extKeyUsage": ["clientAuth"],
+{{- end }}
   "crlDistributionPoints": [%s],
   "issuingCertificateURL": [%s]
 }""" % (json.dumps(url + "/pki/intermediate.crl"), json.dumps(url + "/pki/intermediate.crt"))

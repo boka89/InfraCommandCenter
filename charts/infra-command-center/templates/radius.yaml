@@ -1,0 +1,190 @@
+{{- if .Values.radius.enabled }}
+{{- $full := include "icc.fullname" . -}}
+{{- $r := .Values.radius -}}
+{{- $tokSecret := include "icc.radiusTokenSecret" . -}}
+{{- if not $r.agentTokenSecret }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $tokSecret }}
+# Token between ICC and the RADIUS agents (generated once, kept across upgrades)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $tokSecret }}
+  labels: {{- include "icc.labels" . | nindent 4 }}
+  annotations: {helm.sh/resource-policy: keep}
+type: Opaque
+data:
+  token: {{ if $old }}{{ index $old.data "token" }}{{ else }}{{ randAlphaNum 48 | b64enc }}{{ end }}
+---
+{{- end }}
+# FreeRADIUS configuration (EAP-TLS only); the agent writes clients, CA chain and server certificate next to it
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-radius
+  labels: {{- include "icc.labels" . | nindent 4 }}
+data:
+  radiusd.conf: {{ .Files.Get "files/radius/radiusd.conf" | quote }}
+  dictionary: {{ .Files.Get "files/radius/dictionary" | quote }}
+  run.sh: {{ .Files.Get "files/radius/run.sh" | quote }}
+---
+# RADIUS for EAP-TLS: {{ $r.replicas }} pods, each FreeRADIUS + the ICC agent (policy bundle cache, decisions, server cert).
+# ICC is not in the login path: a pod keeps answering from its last good bundle while ICC or Git is down.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}-radius
+  labels: {{- include "icc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: radius
+spec:
+  serviceName: {{ $full }}-radius
+  replicas: {{ $r.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: radius}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: radius}
+      annotations:
+        checksum/config: {{ (print (.Files.Get "files/radius/radiusd.conf") (.Files.Get "files/radius/run.sh") (.Files.Get "files/radius/dictionary")) | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101          # freerad in the FreeRADIUS image; the agent shares it so both read /icc
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: radius}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: radius
+          image: {{ $r.image }}
+          command: ["sh", "/etc/icc-raddb/run.sh"]
+          env:
+            - {name: ICC_RADIUS_RUN_DIR, value: /icc}
+            - {name: ICC_RADIUS_RADDB, value: /etc/icc-raddb}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: auth, containerPort: 1812, protocol: UDP}
+            - {name: acct, containerPort: 1813, protocol: UDP}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "test -s /icc/server.pem && test -s /icc/clients.conf"]}
+            periodSeconds: 10
+          resources: {{- toYaml $r.resources.radius | nindent 12 }}
+          volumeMounts:
+            - {name: run, mountPath: /icc, readOnly: true}
+            - {name: raddb, mountPath: /etc/icc-raddb, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python3", "/app/api/icc_radius_agent.py"]
+          env:
+            - {name: ICC_RADIUS_ICC_URL, value: "http://{{ $full }}-sd:8081/sd/radius"}
+            - {name: ICC_RADIUS_AGENT_TOKEN, valueFrom: {secretKeyRef: {name: {{ $tokSecret }}, key: token}}}
+            - name: ICC_RADIUS_AGENT_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: ICC_RADIUS_STATE_DIR, value: /state}
+            - {name: ICC_RADIUS_RUN_DIR, value: /icc}
+            - {name: ICC_RADIUS_NAS_SECRETS_DIR, value: /secrets/nas}
+            - {name: ICC_RADIUS_POLL_S, value: {{ $r.pollSeconds | quote }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: metrics, containerPort: 9812}
+          readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          resources: {{- toYaml $r.resources.agent | nindent 12 }}
+          volumeMounts:
+            - {name: run, mountPath: /icc}
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+            - {name: nas, mountPath: /secrets/nas, readOnly: true}
+      volumes:
+        - name: run
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: raddb
+          configMap: {name: {{ $full }}-radius}
+        - name: nas
+          secret: {secretName: {{ required "radius.nasSecret is required (one key per NAS shared secret)" $r.nasSecret }}, optional: true, defaultMode: 0440}
+        {{- if not $r.persistence.enabled }}
+        - name: state
+          emptyDir: {}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if $r.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata: {name: state}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $r.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $r.persistence.size }}}}
+  {{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}-radius
+  labels: {{- include "icc.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: radius}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-radius
+  labels: {{- include "icc.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: radius}
+  ports:
+    - {name: metrics, port: 9812, targetPort: metrics}
+{{- range $i, $_ := until (int $r.replicas) }}
+---
+# RADIUS server {{ add $i 1 }}: its own address, so NAS devices can list both servers
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-radius-{{ $i }}
+  labels: {{- include "icc.labels" $ | nindent 4 }}
+  {{- with $r.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $r.service.type }}
+  {{- if ne $r.service.type "ClusterIP" }}
+  externalTrafficPolicy: {{ $r.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- if lt $i (len $r.service.loadBalancerIPs) }}
+  loadBalancerIP: {{ index $r.service.loadBalancerIPs $i }}
+  {{- end }}
+  selector:
+    statefulset.kubernetes.io/pod-name: {{ $full }}-radius-{{ $i }}
+  ports:
+    - {name: auth, port: 1812, targetPort: auth, protocol: UDP}
+    - {name: acct, port: 1813, targetPort: acct, protocol: UDP}
+{{- end }}
+{{- end }}

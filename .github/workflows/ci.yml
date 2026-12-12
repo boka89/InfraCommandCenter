@@ -20,7 +20,7 @@ jobs:
       - name: Python dependencies
         run: pip install pyyaml==6.0.2 ldap3==2.9.1 markdown==3.11.3 pymdown-extensions==13.1.2
       - name: Python syntax
-        run: python -m py_compile app/api/icc_api.py app/api/icc_docs.py app/api/icc_pki.py docker/render_nginx.py tests/*.py
+        run: python -m py_compile app/api/icc_api.py app/api/icc_docs.py app/api/icc_pki.py app/api/icc_radius.py app/api/icc_radius_policy.py app/api/icc_radius_agent.py docker/render_nginx.py tests/*.py
       - name: JavaScript syntax
         run: for f in app/web/*.js; do node --check "$f"; done
       - name: API smoke test (local sign-in, OIDC with a mock IdP, planner, settings, activity)
@@ -33,8 +33,13 @@ jobs:
         run: python tests/access_sync_test.py
       - name: PKI test (fake step-ca, issue, keygen, revoke, CRL)
         run: python tests/pki_test.py
-      - name: PKI init script syntax
-        run: bash -n scripts/icc_pki_init.sh
+      - name: RADIUS test (policy, API, bundle, agent, EAP-TLS through FreeRADIUS with eapol_test)
+        run: |
+          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q freeradius freeradius-rest eapoltest
+          sudo systemctl stop freeradius || true
+          ICC_RADIUS_TEST_REQUIRE=1 python tests/radius_test.py
+      - name: PKI init script and FreeRADIUS wrapper syntax
+        run: bash -n scripts/icc_pki_init.sh && sh -n charts/infra-command-center/files/radius/run.sh
       - name: nginx config renders
         run: |
           ICC_METRICS_URL=http://vm:8428 ICC_DOCS_URL=https://docs.example.com ICC_GRAFANA_URL=https://grafana.example.com python docker/render_nginx.py
@@ -56,6 +61,8 @@ jobs:
           helm template t charts/infra-command-center --set ingress.enabled=true --set ai.deploy.enabled=true \
             --set vaultwarden.enabled=true --set "auth.providers={local,ldap,oidc}" --set auth.oidc.existingSecret=o > /dev/null
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b | grep -q 'name: t-icc-ca'
+          helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b \
+            --set radius.enabled=true --set radius.nasSecret=n --set publicUrl=https://icc.example.com | grep -q 'name: t-icc-radius-1'
           helm template t charts/infra-command-center --set ingress.enabled=true --set ingress.host=icc.example.com \
             --set monitoring.grafana.enabled=true --set "monitoring.grafana.dashboards.gnetIds={1860}" \
             --set monitoring.victoriametrics.kubernetes.enabled=true | grep -q 'GF_SERVER_ROOT_URL, value: "https://icc.example.com/grafana/"'

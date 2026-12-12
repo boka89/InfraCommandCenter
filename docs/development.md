@@ -8,6 +8,9 @@ ICC has no build step: the web UI is vanilla JavaScript in `app/web/`, the API i
 | `app/api/icc_docs.py` | Integrated docs (python-markdown + pymdown-extensions) |
 | `app/api/icc_ipam.py` | Networks (IPAM) and UniFi controller client |
 | `app/api/icc_pki.py` | PKI: step-ca client (provisioner tokens via the openssl CLI), certificate/CSR/CRL parsing |
+| `app/api/icc_radius.py`, `icc_radius_policy.py` | RADIUS: configuration model and bundle; the login decision (shared with the agent) |
+| `app/api/icc_radius_agent.py` | RADIUS agent, the sidecar of each FreeRADIUS pod |
+| `charts/infra-command-center/files/radius/` | FreeRADIUS configuration (EAP-TLS only) and its `run.sh` wrapper, used by Helm and Compose |
 | `app/web/` | SPA (`portal.js`, `docs.js`, ...), `app.css`, login page, fonts, icons, vendored Mermaid |
 | `docker/` | `entrypoint.sh` and `render_nginx.py` (nginx config from the environment) |
 | `example/config/` | Example configuration repository (seed for a local repo) |
@@ -62,6 +65,7 @@ python3 tests/run_follow_test.py    # AI run following across restarts
 python3 tests/repo_sync_test.py     # background Git sync, local reads, remote down
 python3 tests/access_sync_test.py   # hermes_access_sync.py
 python3 tests/pki_test.py           # PKI against a fake step-ca (needs the openssl CLI)
+python3 tests/radius_test.py        # RADIUS; real EAP-TLS logins when freeradius, freeradius-rest and eapoltest are installed
 helm lint charts/infra-command-center
 helm template t charts/infra-command-center --set ingress.enabled=true --set ai.deploy.enabled=true \
   --set vaultwarden.enabled=true --set "auth.providers={local,ldap,oidc}" --set auth.oidc.existingSecret=o > /dev/null

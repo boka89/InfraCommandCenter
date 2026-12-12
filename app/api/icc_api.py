@@ -22,6 +22,8 @@ import yaml
 import icc_docs
 import icc_ipam
 import icc_pki
+import icc_radius
+import icc_radius_policy
 
 VERSION = os.environ.get("ICC_VERSION", "0.5.2-beta")
 E = os.environ.get
@@ -109,7 +111,8 @@ def log(*a):
 FILE_OVERRIDES = {"icc.yaml": E("ICC_INSTANCE_FILE", ""), "inventory.yaml": E("ICC_INVENTORY_FILE", ""), "structure.yaml": E("ICC_STRUCTURE_FILE", ""),
                   "planner.md": E("ICC_PLANNER_FILE", ""), "changelog.md": E("ICC_CHANGELOG_FILE", ""),
                   "networks.yaml": E("ICC_NETWORKS_FILE", ""), "access.yaml": E("ICC_ACCESS_FILE", ""),
-                  "access-status.yaml": E("ICC_ACCESS_STATUS_FILE", "")}
+                  "access-status.yaml": E("ICC_ACCESS_STATUS_FILE", ""), "radius.yaml": E("ICC_RADIUS_FILE", ""),
+                  "radius-devices.yaml": E("ICC_RADIUS_DEVICES_FILE", ""), "endpoints.yaml": E("ICC_ENDPOINTS_FILE", "")}
 SETTINGS_DIR = E("ICC_SETTINGS_DIR", "").strip("/")
 ICONS_DIR = E("ICC_ICONS_DIR", "").strip("/")   # extra service icons in the config repo (default: <config path>/icons)
 ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ico": "image/x-icon"}
@@ -543,7 +546,7 @@ def inventory():
                  "integrated": docs().enabled(), "path": docs().rel, "url_web": web_url(docs().rel, tree=True)},
         "grafana": GRAFANA_URL or (cfg.get("links") or {}).get("grafana", ""),
         "features": {"metrics": bool(METRICS_URL), "hermes": bool(HERMES), "docsSearch": bool(DOCS_URL), "docs": docs().enabled(), "auth": PROVIDERS,
-                     "pki": icc_pki.enabled()},
+                     "pki": icc_pki.enabled(), "radius": icc_radius.enabled()},
         "repo": {"web": git_web(), "branch": BRANCH, "path": CPATH, "remote": bool(REPO),
                  "files": {n: {"path": rp(n), "url": web_url(rp(n))} for n in ("icc.yaml", "inventory.yaml", "structure.yaml", "planner.md", "changelog.md")},
                  "settings": rp("settings")},
@@ -991,8 +994,8 @@ def pki_issue(sess, b):
     device = str(b.get("device") or "")
     with git_lock:
         repo_sync()
-        if not any(n.get("id") == device for n in inventory()["nodes"]):
-            raise ValueError("Pick a device from the inventory.")
+        if device not in radius_devices():
+            raise ValueError("Pick a device from the inventory (or an endpoint).")
     days = max(1, min(int(b.get("days") or icc_pki.CERT_DAYS), 730))
     mode = str(b.get("mode") or "")
     if mode == "csr":
@@ -1044,6 +1047,176 @@ def pki_revoke(sess, b):
     return {k: v for k, v in rec.items() if k != "pem"}
 
 
+# ------------------------------------------------------------------ RADIUS (EAP-TLS policy; FreeRADIUS pods + agents, see icc_radius.py)
+RADIUS_SYSTEM = {"u": "radius-agent", "n": "RADIUS agent"}
+
+
+def endpoints():
+    e = load_yaml("endpoints.yaml")
+    return [x for x in (e.get("endpoints") or []) if isinstance(x, dict)] if isinstance(e, dict) else []
+
+
+def radius_devices():
+    return icc_radius.device_index(inventory()["nodes"], endpoints())
+
+
+def radius_cfg():
+    return icc_radius.normalize(load_yaml("radius.yaml"))
+
+
+def radius_devcfg():
+    return icc_radius.normalize_devices(load_yaml("radius-devices.yaml"))
+
+
+_rb_cache = {}
+
+
+def radius_bundle():
+    """compiled view for the agents (call with git_lock held); cached per Git HEAD + CA/CRL files"""
+    key = (_git("rev-parse", "HEAD", check=False).strip(),
+           *(os.path.getmtime(os.path.join(icc_pki.cache_dir(), n)) if os.path.exists(os.path.join(icc_pki.cache_dir(), n)) else 0
+             for n in ("intermediate.crl", "root.crt", "intermediate.crt")))
+    if _rb_cache.get("key") == key:
+        return copy.deepcopy(_rb_cache["val"])
+    der = icc_pki.cached("intermediate.crl")
+    try:
+        crl = icc_pki.crl_info(der) if der else {}
+    except Exception:  # noqa: BLE001
+        crl = {}
+    ca = {n: icc_pki.public_file(n + ".crt")[0].decode() for n in ("root", "intermediate")}
+    val = icc_radius.build_bundle(radius_cfg(), radius_devcfg(), radius_devices(), pki_records(), crl, ca)
+    _rb_cache.update(key=key, val=val)
+    return copy.deepcopy(val)
+
+
+def radius_view(sess, device=""):
+    cfg, dc = radius_cfg(), radius_devcfg()
+    devs = radius_devices()
+    out = {"enabled": icc_radius.enabled(), "pki": icc_pki.enabled(), "canManage": icc_pki.can_manage(sess["u"]),
+           "serverName": icc_radius.SERVER_NAME, "file": rp("radius.yaml"), "devicesFile": rp("radius-devices.yaml"),
+           "types": sorted({d["type"] for d in devs.values() if d["type"]}), "sites": sorted({d["site"] for d in devs.values() if d["site"]})}
+    _, etag = radius_bundle()
+    out["agents"] = icc_radius.agents(etag)
+    if device:
+        if device not in devs:
+            raise LookupError("No such device.")
+        s = dc["devices"].get(device) or {}
+        out["device"] = {"id": device, **devs[device], "settings": {"enabled": s.get("enabled") is not False, "policy": s.get("policy") or "",
+                                                                     "vlan": s.get("vlan") or 0}}
+        out["nas"] = next((n for n in cfg["nasClients"] if n["device"] == device), None)
+        out["policies"] = [{"id": p.get("id"), "name": p.get("name"), "enabled": p.get("enabled", True)} for p in cfg["policies"]]
+        out["events"] = icc_radius.read_events(device, 20)
+        out["nasEvents"] = icc_radius.read_events("", 2000) if out["nas"] else []
+        out["nasEvents"] = [e for e in out["nasEvents"] if e.get("nas") == device][:20]
+        return out
+    out.update(cfg)
+    out["devices"] = {k: {"name": v["name"], "type": v["type"], "site": v["site"], "kind": v["kind"]} for k, v in devs.items()}
+    out["deviceSettings"] = dc["devices"]
+    out["events"] = icc_radius.read_events("", 200)
+    out["history"] = git_history(rp("radius.yaml"), 12)
+    return out
+
+
+def _radius_write(sess, name, head, data, what):
+    with open(fp(name), "w", encoding="utf-8") as fh:
+        fh.write(head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=200))
+    changelog_add(sess, f"RADIUS: {what} (via ICC).")
+    return commit_push(sess, f"radius: {what} (by {sess['u']} via ICC)", [rp(name), rp("changelog.md")])
+
+
+def radius_save(sess, b):
+    """b: {section: defaults|nasClients|policies, value}"""
+    if not icc_pki.can_manage(sess["u"]):
+        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can change RADIUS policy.")
+    sec = str(b.get("section") or "")
+    if sec not in ("defaults", "nasClients", "policies"):
+        raise ValueError("section")
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = load_yaml("radius.yaml")
+            raw = raw if isinstance(raw, dict) else {}
+            cur = icc_radius.normalize(raw)
+            devs = radius_devices()
+            if sec == "policies":
+                val = icc_radius.validate_policies(b.get("value"), set(devs))
+                gone = {p.get("id") for p in cur["policies"]} - {p["id"] for p in val}
+                used = sorted(k for k, v in radius_devcfg()["devices"].items() if v.get("policy") in gone)
+                if used:
+                    raise ValueError(f"Rule {sorted(gone)[0]} is still assigned to {', '.join(used[:5])} (RADIUS tab). Change those first.")
+                what = f"saved {len(val)} rule(s)"
+            elif sec == "nasClients":
+                val = icc_radius.validate_nas(b.get("value"), inventory()["nodes"])
+                what = f"saved {len(val)} NAS client(s): {', '.join(n['device'] for n in val[:8]) or 'none'}"
+            else:
+                v = b.get("value") if isinstance(b.get("value"), dict) else {}
+                val = icc_radius.normalize({"defaults": v})["defaults"]
+                what = f"defaults: unmatched {val['unmatched']}, stale CRL {val['staleCrl']}"
+            raw[sec] = val
+            for k in ("defaults", "nasClients", "policies"):  # stable key order
+                if k in raw:
+                    raw[k] = raw.pop(k)
+            os.makedirs(os.path.dirname(fp("radius.yaml")) or ".", exist_ok=True)
+            if _radius_write(sess, "radius.yaml", icc_radius.HEAD, raw, what):
+                log("radius", sec, "by", sess["u"])
+                return radius_view(sess)
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def radius_device_save(sess, b):
+    if not icc_pki.can_manage(sess["u"]):
+        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can change RADIUS settings.")
+    device = str(b.get("device") or "")
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            if device not in radius_devices():
+                raise ValueError("Pick a device from the inventory.")
+            raw = load_yaml("radius-devices.yaml")
+            raw = raw if isinstance(raw, dict) else {}
+            devs = raw.get("devices") if isinstance(raw.get("devices"), dict) else {}
+            val = icc_radius.validate_device(b, {p.get("id") for p in radius_cfg()["policies"]})
+            if val == {"enabled": True}:
+                devs.pop(device, None)
+            else:
+                devs[device] = val
+            raw["devices"] = dict(sorted(devs.items()))
+            desc = ("off" if not val["enabled"] else "on") + (f", rule {val['policy']}" if val.get("policy") else "") + (f", VLAN {val['vlan']}" if val.get("vlan") else "")
+            os.makedirs(os.path.dirname(fp("radius-devices.yaml")) or ".", exist_ok=True)
+            if _radius_write(sess, "radius-devices.yaml", icc_radius.DEV_HEAD, raw, f"{device} RADIUS {desc}"):
+                return radius_view(sess, device)
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def radius_test(b):
+    """which rule matches? b: {device, nas, ssid} -> the agent's decision for a valid certificate of that device"""
+    bundle, _ = radius_bundle()
+    device = str(b.get("device") or "")
+    if device not in bundle["devices"]:
+        raise ValueError("Pick a device.")
+    fake = "f" * 40
+    bundle["certs"][fake] = {"device": device, "status": "active", "notAfter": "9999-12-31T00:00:00Z", "kind": "client"}
+    d = icc_radius_policy.decide(bundle, {"serial": fake, "nas": str(b.get("nas") or ""), "ssid": str(b.get("ssid") or "")})
+    d.pop("serial", None)
+    return d
+
+
+def radius_server_cert(b):
+    """an agent's CSR -> server certificate for ICC_RADIUS_SERVER_NAME (EKU serverAuth); ICC picks the names, not the CSR"""
+    if not icc_pki.configured():
+        raise ValueError("The certificate authority is not configured.")
+    agent = re.sub(r"[^A-Za-z0-9._-]", "", str(b.get("agent") or ""))[:63] or "agent"
+    name = icc_radius.SERVER_NAME or "radius"
+    csr = str(b.get("csr") or "").strip()
+    icc_pki.csr_info(csr)  # valid + self-signed (proves the agent holds the key)
+    pem = icc_pki.sign(csr + "\n", name, [name], icc_radius.SERVER_CERT_DAYS, kind="server")
+    info = icc_pki.cert_info(pem)
+    rec = dict(icc_pki.record(info, pem, "", "agent", f"radius-agent:{agent}"), kind="server", agent=agent)
+    _pki_commit(RADIUS_SYSTEM, rec, f"server certificate {info['serial']} for RADIUS agent {agent} ({name}, until {info['notAfter'][:10]})")
+    chain = icc_pki.cached("intermediate.crt").decode()
+    return {"pem": pem, "chain": [chain] if chain else [], "notAfter": info["notAfter"], "serial": info["serial"]}
+
+
 # ------------------------------------------------------------------ config files + history (read-only in the UI)
 def changelog_add(sess, text):
     """add a high-level line at the top of the changelog (same format as the agent writes)"""
@@ -1069,7 +1242,9 @@ def config_files():
             ("Docs", DOCS_DIR or rp("docs"), "Documentation pages (Markdown, shown on the Docs page)"),
             ("User settings", rp("settings/users"), "Per-user settings (theme, time zone)"),
             ("Hermes folders", rp("settings/hermes"), "Per-user chat folders/projects and their instructions"),
-            ("Access", rp("access.yaml"), "Who can use the AI agent and what it may use (Access page)")]
+            ("Access", rp("access.yaml"), "Who can use the AI agent and what it may use (Access page)"),
+            ("RADIUS policy", rp("radius.yaml"), "RADIUS rules, NAS clients and defaults (Policy page)"),
+            ("RADIUS device settings", rp("radius-devices.yaml"), "Per-device RADIUS settings (RADIUS tab on inventory items)")]
     for x in icc_cfg().get("configFiles") or []:  # extra repo paths to show (e.g. Helm values of the platform)
         if x.get("path"):
             base.append((str(x.get("name") or x["path"]), str(x["path"]).strip("/"), str(x.get("desc") or "")))
@@ -2006,6 +2181,15 @@ class H(BaseHTTPRequestHandler):
                 with git_lock:
                     repo_sync()
                     return self.send(200, probes())
+            if p == "/papi/sd/radius/bundle":  # internal listener only: the RADIUS agents' policy bundle
+                if not icc_radius.check_token(self.headers.get("Authorization")):
+                    return self.send(401 if icc_radius.enabled() else 503, {"error": "RADIUS agent token missing or wrong (ICC_RADIUS_AGENT_TOKEN)."})
+                with git_lock:
+                    repo_sync()
+                    bundle, etag = radius_bundle()
+                if self.headers.get("If-None-Match") == etag:
+                    return self.send_raw(304, b"", "application/json", {"ETag": etag})
+                return self.send_raw(200, json.dumps(bundle).encode(), "application/json", {"ETag": etag, "Cache-Control": "no-store"})
             mp = re.fullmatch(r"/papi/pki/public/(root\.crt|intermediate\.crt|intermediate\.crl)", p)
             if mp:  # nginx serves these as /pki/<name> without a session (CRL distribution point, issuer URL)
                 data, ctype = icc_pki.public_file(mp.group(1))
@@ -2064,6 +2248,13 @@ class H(BaseHTTPRequestHandler):
                 with git_lock:
                     repo_sync()
                     return self.send(200, pki_view(s, (qs.get("device") or [""])[0]))
+            if p == "/papi/radius":
+                with git_lock:
+                    repo_sync()
+                    try:
+                        return self.send(200, radius_view(s, (qs.get("device") or [""])[0]))
+                    except LookupError as ex:
+                        return self.send(404, {"error": str(ex)})
             if p == "/papi/pki/cert":
                 with git_lock:
                     repo_sync()
@@ -2325,6 +2516,19 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         p = urlparse(self.path).path
         try:
+            if p in ("/papi/sd/radius/events", "/papi/sd/radius/server-cert"):  # internal listener only (RADIUS agents)
+                if not icc_radius.check_token(self.headers.get("Authorization")):
+                    return self.send(401 if icc_radius.enabled() else 503, {"error": "RADIUS agent token missing or wrong (ICC_RADIUS_AGENT_TOKEN)."})
+                b = self.body(1_048_576)
+                if p.endswith("/events"):
+                    agent = icc_radius.agent_seen(b.get("agent"), b.get("status") or {})
+                    return self.send(200, {"ok": True, "stored": icc_radius.add_events(agent, b.get("events") or [])})
+                try:
+                    return self.send(200, radius_server_cert(b))
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex)})
+                except RuntimeError as ex:
+                    return self.send(502, {"error": str(ex)})
             if p == "/papi/login":
                 if not any(x in PROVIDERS for x in ("local", "ldap")):
                     return self.send(404, {"error": "Password sign-in is disabled."})
@@ -2378,6 +2582,19 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, edit_access(s, b))
                 except ValueError as ex:
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
+            if p in ("/papi/radius/save", "/papi/radius/device", "/papi/radius/test"):
+                try:
+                    if p.endswith("/test"):
+                        with git_lock:
+                            repo_sync()
+                            return self.send(200, radius_test(b))
+                    return self.send(200, radius_save(s, b) if p.endswith("/save") else radius_device_save(s, b))
+                except PermissionError as ex:
+                    return self.send(403, {"error": str(ex)})
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
+                except RuntimeError as ex:
+                    return self.send(502, {"error": str(ex)})
             if p in ("/papi/pki/issue", "/papi/pki/revoke"):
                 if not icc_pki.enabled():
                     return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})

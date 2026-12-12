@@ -1,0 +1,4 @@
+# Server-side attributes used by Infra Command Center's RADIUS config (never sent on the wire).
+ATTRIBUTE	ICC-NAS			3190	string
+ATTRIBUTE	ICC-Decision		3191	string
+ATTRIBUTE	ICC-Reason		3192	string
