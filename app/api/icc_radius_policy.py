@@ -8,7 +8,7 @@ import re
 import time
 
 ACTIONS = ("accept", "reject")
-MATCH_KEYS = ("types", "sites", "nas", "ssids")
+MATCH_KEYS = ("types", "sites", "nas", "ssids", "groups", "roles")
 
 
 def norm_serial(s):
@@ -27,7 +27,8 @@ def ssid_of(called_station_id):
 
 def _matches(m, dev, nas, ssid):
     m = m or {}
-    for key, val in (("types", dev.get("type")), ("sites", dev.get("site")), ("nas", nas), ("ssids", ssid)):
+    for key, val in (("types", dev.get("type")), ("sites", dev.get("site")), ("nas", nas), ("ssids", ssid),
+                         ("groups", dev.get("group")), ("roles", dev.get("role"))):
         want = [str(x) for x in (m.get(key) or [])]
         if want and str(val or "") not in want:
             return False

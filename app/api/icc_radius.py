@@ -190,17 +190,23 @@ def device_index(inv_nodes, endpoints):
 
 
 # ------------------------------------------------------------------ bundle (what the agents pull)
-def build_bundle(cfg, devcfg, devices, records, crl, ca_pems):
+def build_bundle(cfg, devcfg, devices, records, crl, ca_pems, netmap=None, renew=None):
+    """netmap: {id: {group, role, name}} from netgroups.yaml (what RADIUS policies can match on);
+    renew: agent names ICC asked to re-key their server certificate"""
     devs = {}
     for did, info in devices.items():
         s = devcfg["devices"].get(did) or {}
+        nm = (netmap or {}).get(did) or {}
         devs[did] = {"name": info["name"], "type": info["type"], "site": info["site"], "enabled": s.get("enabled") is not False,
-                     **({"policy": s["policy"]} if s.get("policy") else {}), **({"vlan": s["vlan"]} if s.get("vlan") else {})}
+                     **({"policy": s["policy"]} if s.get("policy") else {}), **({"vlan": s["vlan"]} if s.get("vlan") else {}),
+                     **({"group": nm["group"]} if nm.get("group") else {}), **({"role": nm["role"]} if nm.get("role") else {}),
+                     **({"name": nm["name"]} if nm.get("name") else {})}
     certs = {}
     for r in records:
         certs[pol.norm_serial(r.get("serial"))] = {"device": r.get("device") or "", "status": r.get("status") or "active",
                                                     "notAfter": r.get("notAfter") or "", "kind": r.get("kind") or "client"}
     body = {"version": 1, "serverName": SERVER_NAME, "defaults": cfg["defaults"],
+            "serverRenew": sorted(renew or []),
             "nas": [dict(n, name=(devices.get(n["device"]) or {}).get("name") or n["device"]) for n in cfg["nasClients"]],
             "policies": cfg["policies"], "devices": devs, "certs": certs,
             "crl": {"thisUpdate": (crl or {}).get("thisUpdate", ""), "nextUpdate": (crl or {}).get("nextUpdate", ""),

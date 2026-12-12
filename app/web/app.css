@@ -925,3 +925,20 @@ input.rr-in { font: 400 13px/1.4 var(--font); color: var(--fg); background: var(
 .grp-row select { font: 400 12.5px/1.4 var(--font); color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); padding: 2px 2px; max-width: 150px; }
 .grp-row select:hover, .grp-row select:focus { border-color: var(--border2); background: var(--surface2); color: var(--fg); }
 .grp-row .ghost.sm { padding: 2px 7px; flex: none; }
+
+/* Policy > Endpoints / Network devices: two-line group rows (name full-width, parent below) + the save bar */
+.grp-block { border-radius: var(--r-sm); padding: 2px 8px; min-width: 0; }
+.grp-block[data-g-sel] { cursor: pointer; }
+.grp-block:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.grp-block.grp-on { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.grp-block.grp-on .grp-name { color: #fff; }
+.grp-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.grp-row .grp-name { flex: 1 1 40px; }
+.grp-parentrow { display: flex; align-items: center; gap: 6px; padding: 1px 0 3px 18px; }
+.grp-parentrow label { font-size: 11px; color: var(--muted); }
+.grp-parentrow select { font: 400 12.5px/1.4 var(--font); color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); padding: 2px 2px; flex: 1; min-width: 0; }
+.grp-parentrow select:hover, .grp-parentrow select:focus { border-color: var(--border2); background: var(--surface2); color: var(--fg); }
+.grp-savebar { position: fixed; right: 18px; bottom: 18px; z-index: 30; display: flex; gap: 8px; align-items: center;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 10px 14px;
+  box-shadow: 0 8px 30px color-mix(in srgb, #000 35%, transparent); }
+.grp-savebar span { color: var(--muted); font-size: 13px; }

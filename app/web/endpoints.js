@@ -129,7 +129,9 @@
       members: X.g ? X.g.assign : Object.fromEntries(d.endpoints.map((e) => [e.id, e.group || ""])), file: "endpoints.yaml › groups" });
     return hero("Endpoints", "Phones, tablets and laptops (BYOD) that onboard themselves with a one-time link: no MDM, a machine certificate each.",
       [[d.endpoints.length, "endpoints"], [n((e) => e.status === "enrolled"), "enrolled"], [n((e) => e.status !== "enrolled"), "waiting"], [n((e) => e.link.state === "active"), "open links"]]) +
-      msgs() + `<div class="ep-grid">${treeCard}<div>${linkCard() + addCard(d) + table(d) + settingsCard(d)}</div></div>`;
+      msgs() + `<div class="ep-grid">${treeCard}<div>${linkCard() + addCard(d) + table(d) + settingsCard(d)}</div></div>` +
+      (gDirty() ? `<div class="grp-savebar"><span>Unsaved group changes</span><button class="ghost sm" data-g-discard="1" ${X.busy ? "disabled" : ""}>Discard</button>
+        <button class="primary sm" data-g-save="1" ${X.busy ? "disabled" : ""}>${X.busy === "groups" ? "Saving…" : "Save changes"}</button></div>` : "");
   };
 
   /* the item page for an endpoint (item.js asks here when an id is not in the inventory) */
@@ -166,6 +168,7 @@
       return rerender();
     }
     if (t.dataset.gSave !== undefined) return saveGroups();
+    if (t.dataset.gDiscard !== undefined) { X.g = { groups: clone(X.data.groups || []), assign: Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""])) }; return rerender(); }
     if (t.dataset.epLink) return newLink(t.dataset.epLink);
     if (t.dataset.epUnlink) return dropLink(t.dataset.epUnlink);
     if (t.dataset.epDel) return remove(t.dataset.epDel);

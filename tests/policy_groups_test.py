@@ -78,6 +78,16 @@ def main():
         st, e = call("POST", "/papi/netgroups", {"groups": [{"id": "a", "name": "A", "parent": "ghost"}]})
         P.check("netgroups: unknown parent -> 400", st == 400, (st, e))
 
+        # ---- netgroups v2: overrides + NAS clients
+        st, v = call("POST", "/papi/netgroups", {"groups": [{"id": "campus", "name": "Campus", "parent": ""}],
+                                                 "assign": {}, "overrides": {}, "nas": []})
+        P.check("netgroups: v2 save (no nas changes)", st == 200, (st,))
+        st, r = call("POST", "/papi/netgroups", {"groups": [{"id": "campus", "name": "Campus", "parent": ""}],
+                                                 "assign": {}, "overrides": {}, "nas": [{"device": "ghost-sw", "ip": "10.0.0.0/24", "secret": "x"}]})
+        P.check("netgroups: NAS client must be an inventory device -> 400", st == 400, (st, r))
+        with open(os.path.join(data, "repo", "netgroups.yaml")) as f:
+            P.check("netgroups: overrides persisted", "overrides:" in f.read(), "netgroups.yaml")
+
         # ---- signing templates
         st, v = call("GET", "/papi/pki")
         P.check("pki view carries the templates", st == 200 and len(v["templates"]["preset"]) == 3 and v["templates"]["custom"] == [], (st,))

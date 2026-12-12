@@ -88,23 +88,25 @@
   /* signing templates: predefined (read-only) plus custom ones in cert-templates.yaml */
   function templatesCard(d) {
     const editing = P.tmpl !== null;
-    const list = editing ? P.tmpl : [...d.templates.preset.map((t) => ({ ...t, preset: true })), ...d.templates.custom];
-    const row = (t, i) => t.preset
-      ? `<tr><td><b>${esc(t.name)}</b><div class="sub mono">${esc(t.id)}</div></td><td>${t.days} days</td><td class="mono">${esc(t.cn || "—")}</td><td class="mono sub">${esc((t.sans || []).join(", ") || "—")}</td><td><span class="pill idle">predefined</span></td></tr>`
-      : `<tr><td>${editing ? `<input data-tp-name="${i}" value="${esc(t.name)}">` : `<b>${esc(t.name)}</b>`}<div class="sub mono">${esc(t.id)}</div></td>
-          <td>${editing ? `<input data-tp-days="${i}" inputmode="numeric" value="${esc(t.days)}" style="max-width:90px">` : `${t.days} days`}</td>
-          <td>${editing ? `<input data-tp-cn="${i}" value="${esc(t.cn || "")}" placeholder="CN if the CSR has none">` : `<span class="mono">${esc(t.cn || "—")}</span>`}</td>
-          <td>${editing ? `<input data-tp-sans="${i}" value="${esc((t.sans || []).join(", "))}" placeholder="dns:host, uri:…">` : `<span class="mono sub">${esc((t.sans || []).join(", ") || "—")}</span>`}</td>
-          <td class="num">${editing ? `<button class="ghost sm" data-tp-del="${i}">Remove</button>` : ""}</td></tr>`;
+    const list = editing ? P.tmpl : [...d.templates.preset, ...d.templates.custom];
+    const row = (t, i) => editing
+      ? `<tr><td><input data-tp-name="${i}" value="${esc(t.name)}" placeholder="Name"><div class="sub mono">${esc(t.id)}</div></td>
+          <td><input data-tp-days="${i}" inputmode="numeric" value="${esc(t.days)}" style="max-width:90px" title="validity in days"> days</td>
+          <td><input data-tp-cn="${i}" value="${esc(t.cn || "")}" placeholder="CN if the CSR has none"></td>
+          <td><input data-tp-sans="${i}" value="${esc((t.sans || []).join(", "))}" placeholder="dns:host, uri:…"></td>
+          <td class="num"><button class="ghost sm" data-tp-dup="${i}" title="Duplicate this template">Duplicate</button>
+            <button class="ghost sm" data-tp-del="${i}" title="Remove this template">✕</button></td></tr>`
+      : `<tr><td><b>${esc(t.name)}</b><div class="sub mono">${esc(t.id)}</div></td><td>${t.days} days</td>
+          <td class="mono">${esc(t.cn || "—")}</td><td class="mono sub">${esc((t.sans || []).join(", ") || "—")}</td><td></td></tr>`;
     return `<div class="card" style="margin-top:14px"><div class="title"><h2>Signing templates</h2><span class="faint">cert-templates.yaml</span></div>
       <table class="tbl acc-tbl"><thead><tr><th>Template</th><th>Valid</th><th>CN fallback</th><th>SANs</th><th></th></tr></thead><tbody>
-      ${list.map(row).join("")}</tbody></table>
+      ${list.map(row).join("") || '<tr><td colspan="5" class="faint">No templates.</td></tr>'}</tbody></table>
       ${d.canManage ? `<div class="acc-add">${editing
         ? `<button class="ghost sm" data-tp-add="1">Add a template</button><span class="sp"></span>
            <button class="ghost sm" data-tp-cancel="1">Discard</button>
            <button class="primary sm" data-tp-save="1" ${P.busy ? "disabled" : ""}>${P.busy === "templates" ? "Saving…" : "Save templates"}</button>`
         : `<button class="ghost sm" data-tp-edit="1">Edit templates</button>`}</div>
-      <p class="muted acc-note">A template pre-fills issuing (Policy › Certificates and the device RADIUS tab): validity, an optional common name for CSRs without one, and extra SANs. The predefined ones always exist; custom templates live in <span class="mono">cert-templates.yaml</span>.</p>` : ""}</div>`;
+      <p class="muted acc-note">A template pre-fills issuing (Policy › Certificates and the device RADIUS tab): validity, an optional common name for CSRs without one, and extra SANs. Device, server and user certificate templates exist out of the box; until the first save they are built in, after it everything lives in <span class="mono">cert-templates.yaml</span>. Duplicate a template to derive one (e.g. a 90-day device certificate).</p>` : ""}</div>`;
   }
   /* issue from a CSR: optionally tied to an inventory device or endpoint (adds urn:icc:device:<id>) */
   function csrCard(d) {
@@ -183,6 +185,11 @@
     if (e.target.closest("[data-tp-edit]")) { P.tmpl = tmplRows(); return rerender(); }
     if (e.target.closest("[data-tp-cancel]")) { P.tmpl = null; return rerender(); }
     if (e.target.closest("[data-tp-add]")) { P.tmpl.push({ id: `tmpl-${P.tmpl.length + 1}`, name: "", days: 365, cn: "", sans: [] }); return rerender(); }
+    const tdup = e.target.closest("[data-tp-dup]"); if (tdup) {
+      const i = +tdup.dataset.tpDup, t = P.tmpl[i];
+      P.tmpl.splice(i + 1, 0, { ...t, id: ICCG.genId(P.tmpl.map((x) => ({ id: x.id }))) });
+      return rerender();
+    }
     const tdel = e.target.closest("[data-tp-del]"); if (tdel) { P.tmpl.splice(+tdel.dataset.tpDel, 1); return rerender(); }
     if (e.target.closest("[data-tp-save]")) return saveTemplates();
   });

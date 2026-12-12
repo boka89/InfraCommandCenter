@@ -949,7 +949,11 @@ def pki_records():
 
 
 def pki_view(sess, device=""):
+    # the Certificates page is about machine certificates; the RADIUS servers' own certificates
+    # (kind: server) live on the RADIUS nodes' RADIUS tab, where they can be renewed
     recs = [r for r in pki_records() if not device or r.get("device") == device]
+    if not device:
+        recs = [r for r in recs if r.get("kind") != "server"]
     return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
             "ca": icc_pki.ca_view(), "certDays": icc_pki.CERT_DAYS, "reasons": list(icc_pki.REASONS),
             "certs": [{k: v for k, v in r.items() if k != "pem"} for r in recs], "dir": rp(PKI_DIR),
@@ -1115,14 +1119,27 @@ def _groups_assign(assign, known_ids, group_ids):
 
 CERT_TEMPLATE_HEAD = "# Signing templates of the certificate authority (Policy > Certificate authority), editable in ICC.\n"
 CERT_TEMPLATE_PRESET = [
-    {"id": "device-1y", "name": "Device certificate · 1 year", "days": 365, "cn": "", "sans": []},
-    {"id": "device-90d", "name": "Device certificate · 90 days", "days": 90, "cn": "", "sans": []},
-    {"id": "server-1y", "name": "Server certificate · 1 year", "days": 365, "cn": "", "sans": []},
+    {"id": "device", "name": "Device certificate", "days": 365, "cn": "", "sans": []},
+    {"id": "server", "name": "Server certificate", "days": 365, "cn": "", "sans": []},
+    {"id": "user", "name": "User certificate", "days": 365, "cn": "", "sans": []},
 ]
 
 
 def cert_templates():
     raw = load_yaml("cert-templates.yaml")
+    if isinstance(raw, dict) and raw.get("templates") is not None:
+        # the file edited in the GUI replaces the predefined defaults entirely
+        out = []
+        for t in raw.get("templates") or []:
+            if isinstance(t, dict) and GROUP_ID_RE.fullmatch(str(t.get("id") or "")):
+                try:
+                    days = max(1, min(int(t.get("days") or 365), 730))
+                except (TypeError, ValueError):
+                    days = 365
+                out.append({"id": str(t["id"]), "name": str(t.get("name") or t["id"]).strip()[:80] or str(t["id"]), "days": days,
+                            "cn": str(t.get("cn") or "").strip()[:120],
+                            "sans": [str(s).strip() for s in (t.get("sans") or []) if str(s).strip()][:20]})
+        return {"preset": [], "custom": out}
     out = []
     for t in ((raw.get("templates") if isinstance(raw, dict) else None) or []):
         if isinstance(t, dict) and GROUP_ID_RE.fullmatch(str(t.get("id") or "")):
@@ -1178,10 +1195,43 @@ def cert_templates_save(sess, b):
 NETGROUP_HEAD = "# Groups of the network devices (Policy > Network devices), editable in ICC.\n"
 
 
+def _net_overrides():
+    """editable name / ip / role overrides for network devices (netgroups.yaml overrides:)"""
+    raw = load_yaml("netgroups.yaml")
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for did, o in (raw.get("overrides") or {}).items() if isinstance(raw.get("overrides"), dict) else []:
+        if not isinstance(o, dict):
+            continue
+        did = str(did)
+        out[did] = {k: re.sub(r"[\x00-\x1f]+", "", str(o.get(k) or "")).strip()[:80]
+                    for k in ("name", "ip", "role") if str(o.get(k) or "").strip()}
+    return out
+
+
 def _net_devices():
-    """the inventory devices that speak network protocols (type: network): switches, APs, firewalls, gateways"""
-    return [{k: n.get(k, "") for k in ("id", "name", "site", "role", "os", "ip")}
-            for n in inventory().get("nodes") or [] if n.get("type") == "network"]
+    """the inventory devices that speak network protocols (type: network): switches, APs, firewalls, gateways,
+    with the netgroups.yaml overrides applied (name, ip, role)"""
+    ov = _net_overrides()
+    out = []
+    for n in inventory().get("nodes") or []:
+        if n.get("type") != "network":
+            continue
+        d = {k: n.get(k, "") for k in ("id", "name", "site", "role", "os", "ip")}
+        o = ov.get(d["id"]) or {}
+        for k in ("name", "ip", "role"):
+            if o.get(k):
+                d[k] = o[k]
+        out.append(d)
+    return out
+
+
+def _net_nas():
+    """NAS clients of the network devices, from radius.yaml nasClients (edited on the Network devices page)"""
+    try:
+        return icc_radius.normalize(load_yaml("radius.yaml"))["nasClients"]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def netgroups_view(sess):
@@ -1192,7 +1242,8 @@ def netgroups_view(sess):
     ids = {d["id"] for d in devs}
     assign = _groups_assign(raw.get("devices"), ids, {g["id"] for g in groups})
     return {"canManage": icc_pki.can_manage(sess["u"]), "file": rp("netgroups.yaml"), "groups": groups,
-            "assign": assign, "devices": devs, "sites": sorted({d["site"] for d in devs if d["site"]})}
+            "assign": assign, "devices": devs, "overrides": _net_overrides(), "nas": _net_nas(),
+            "sites": sorted({d["site"] for d in devs if d["site"]})}
 
 
 def netgroups_save(sess, b):
@@ -1200,14 +1251,41 @@ def netgroups_save(sess, b):
     groups = groups_norm(b.get("groups"))
     devs = {d["id"] for d in _net_devices()}
     assign = _groups_assign(b.get("assign"), devs, {g["id"] for g in groups})
+    ov_in = b.get("overrides")
+    known = {d["id"] for d in _net_devices()}
+    overrides = {}
+    if isinstance(ov_in, dict):
+        for k, o in ov_in.items():
+            if str(k) not in known or not isinstance(o, dict):
+                continue
+            row = {k2: re.sub(r"[\x00-\x1f]+", "", str(o.get(k2) or "")).strip()[:80]
+                   for k2 in ("name", "ip", "role") if str(o.get(k2) or "").strip()}
+            if row:
+                overrides[str(k)] = row
+    nas = b.get("nas")
+    if nas is None:
+        nas = _net_nas()
+    nas_val = icc_radius.validate_nas(nas, inventory()["nodes"])
     for attempt in (1, 2):
         with git_lock:
             repo_sync(force=True)
             os.makedirs(os.path.dirname(fp("netgroups.yaml")) or ".", exist_ok=True)
             with open(fp("netgroups.yaml"), "w", encoding="utf-8") as fh:
-                fh.write(NETGROUP_HEAD + yaml.safe_dump({"groups": groups, "devices": assign}, sort_keys=False, allow_unicode=True, width=200))
-            changelog_add(sess, "Network device groups updated (via ICC).")
-            if commit_push(sess, f"netgroups: groups updated (by {sess['u']} via ICC)", [rp("netgroups.yaml"), rp("changelog.md")]):
+                fh.write(NETGROUP_HEAD + yaml.safe_dump(
+                    {"groups": groups, "devices": assign, "overrides": overrides}, sort_keys=False, allow_unicode=True, width=200))
+            # the NAS clients stay in radius.yaml (the RADIUS servers and agents read them from the bundle)
+            raw = load_yaml("radius.yaml")
+            raw = raw if isinstance(raw, dict) else {}
+            raw["nasClients"] = nas_val
+            for k in ("defaults", "nasClients", "policies"):
+                if k in raw:
+                    raw[k] = raw.pop(k)
+            os.makedirs(os.path.dirname(fp("radius.yaml")) or ".", exist_ok=True)
+            with open(fp("radius.yaml"), "w", encoding="utf-8") as fh:
+                fh.write(icc_radius.HEAD + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=200))
+            changelog_add(sess, "Network devices: groups, overrides and NAS clients updated (via ICC).")
+            if commit_push(sess, f"netgroups: groups, overrides and NAS clients updated (by {sess['u']} via ICC)",
+                           [rp("netgroups.yaml"), rp("radius.yaml"), rp("changelog.md")]):
                 return netgroups_view(sess)
     raise RuntimeError("Git push failed twice, try again.")
 
@@ -1240,6 +1318,12 @@ def endpoint_groups_save(sess, b):
             if _endpoints_write(sess, raw, "groups updated"):
                 return endpoints_view(sess)
     raise RuntimeError("Git push failed twice, try again.")
+
+
+def radius_server_renew_flag(agent):
+    d = os.path.join(fp("pki"), "renew")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, re.sub(r"[^A-Za-z0-9._-]", "", str(agent))[:63])
 
 
 # ------------------------------------------------------------------ RADIUS (EAP-TLS policy; FreeRADIUS pods + agents, see icc_radius.py)
@@ -1279,7 +1363,11 @@ def radius_bundle():
     except Exception:  # noqa: BLE001
         crl = {}
     ca = {n: icc_pki.public_file(n + ".crt")[0].decode() for n in ("root", "intermediate")}
-    val = icc_radius.build_bundle(radius_cfg(), radius_devcfg(), radius_devices(), pki_records(), crl, ca)
+    nm = {d["id"]: {"group": str(((load_yaml("netgroups.yaml") or {}).get("devices") or {}).get(d["id"], "")),
+                    "role": d["role"], "ip": d["ip"], "name": d["name"]} for d in _net_devices()}
+    renew = sorted(os.path.basename(f) for f in os.listdir(os.path.join(fp("pki"), "renew"))) \
+        if os.path.isdir(os.path.join(fp("pki"), "renew")) else []
+    val = icc_radius.build_bundle(radius_cfg(), radius_devcfg(), radius_devices(), pki_records(), crl, ca, nm, renew)
     _rb_cache.update(key=key, val=val)
     return copy.deepcopy(val)
 
@@ -1287,9 +1375,12 @@ def radius_bundle():
 def radius_view(sess, device=""):
     cfg, dc = radius_cfg(), radius_devcfg()
     devs = radius_devices()
+    ng = netgroups_view(sess) if sess["u"] != RADIUS_SYSTEM["u"] else {"groups": [], "devices": []}
     out = {"enabled": icc_radius.enabled(), "pki": icc_pki.enabled(), "canManage": icc_pki.can_manage(sess["u"]),
            "serverName": icc_radius.SERVER_NAME, "file": rp("radius.yaml"), "devicesFile": rp("radius-devices.yaml"),
-           "types": sorted({d["type"] for d in devs.values() if d["type"]}), "sites": sorted({d["site"] for d in devs.values() if d["site"]})}
+           "types": sorted({d["type"] for d in devs.values() if d["type"]}), "sites": sorted({d["site"] for d in devs.values() if d["site"]}),
+           "groups": [{"id": g["id"], "name": g["name"]} for g in ng["groups"]],
+           "roles": sorted({d["role"] for d in ng["devices"] if d["role"]})}
     _, etag = radius_bundle()
     out["agents"] = icc_radius.agents(etag)
     if device:
@@ -1298,6 +1389,9 @@ def radius_view(sess, device=""):
         s = dc["devices"].get(device) or {}
         out["device"] = {"id": device, **devs[device], "settings": {"enabled": s.get("enabled") is not False, "policy": s.get("policy") or "",
                                                                      "vlan": s.get("vlan") or 0}}
+        ag = next((a for a in icc_radius.agents("") if a.get("name") == device or a.get("agent") == device), None)
+        if ag:
+            out["agent"] = {"name": ag.get("name"), "online": ag.get("online"), "serverCertNotAfter": ag.get("serverCertNotAfter") or ""}
         out["nas"] = next((n for n in cfg["nasClients"] if n["device"] == device), None)
         out["policies"] = [{"id": p.get("id"), "name": p.get("name"), "enabled": p.get("enabled", True)} for p in cfg["policies"]]
         out["events"] = icc_radius.read_events(device, 20)
@@ -1408,6 +1502,10 @@ def radius_server_cert(b):
     info = icc_pki.cert_info(pem)
     rec = dict(icc_pki.record(info, pem, "", "agent", f"radius-agent:{agent}"), kind="server", agent=agent)
     _pki_commit(RADIUS_SYSTEM, rec, f"server certificate {info['serial']} for RADIUS agent {agent} ({name}, until {info['notAfter'][:10]})")
+    try:  # the agent re-keyed itself: the ICC-requested renewal flag is done
+        os.remove(radius_server_renew_flag(agent))
+    except OSError:
+        pass
     chain = icc_pki.cached("intermediate.crt").decode()
     return {"pem": pem, "chain": [chain] if chain else [], "notAfter": info["notAfter"], "serial": info["serial"]}
 
@@ -3074,6 +3172,16 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
                 except RuntimeError as ex:
                     return self.send(502, {"error": str(ex)})
+            if p == "/papi/radius/server-renew":
+                if not icc_pki.can_manage(s["u"]):
+                    return self.send(403, {"error": "Only PKI administrators can renew server certificates."})
+                agent = re.sub(r"[^A-Za-z0-9._-]", "", str(b.get("agent") or ""))[:63]
+                if not any((a.get("name") or a.get("agent")) == agent for a in icc_radius.agents("")):
+                    return self.send(404, {"error": "No such RADIUS agent."})
+                open(radius_server_renew_flag(agent), "w").close()
+                log("radius", "server certificate renewal requested for", agent, "by", s["u"])
+                return self.send(200, {"ok": True, "agent": agent,
+                                       "note": "The RADIUS pod re-keys itself on its next bundle poll (within a few minutes)."})
             if p in ("/papi/radius/save", "/papi/radius/device", "/papi/radius/test"):
                 try:
                     if p.endswith("/test"):

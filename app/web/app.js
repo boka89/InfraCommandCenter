@@ -747,11 +747,11 @@ const GROUPS = {
   overview: [["overview", "Overview"], ["alarms", "Alarms"]],
   design: [["sites", "Sites"], ["config", "Config"]],
   inventory: [["devices", "Devices"], ["services", "Services"], ["k8s", "Kubernetes"], ["topology", "Topology"], ["networks", "Networks"], ["monitoring", "Dashboards"]],
-  policy: [["endpoints", "Endpoints"], ["netdev", "Network devices"], ["rules", "RADIUS rules"], ["nas", "NAS clients"], ["log", "Logins"], ["ca", "Certificate authority"], ["certs", "Certificates"]],
+  policy: [["endpoints", "Endpoints"], ["netdev", "Network devices"], ["rules", "RADIUS policy"], ["log", "RADIUS Logs"], ["ca", "Certificate authority"], ["certs", "Certificates"]],
   changelog: [["changelog", "Changes"], ["activity", "Admin activity"]],
 };
 const GROUP_OF = { item: "inventory" }; for (const [g, tabs] of Object.entries(GROUPS)) for (const [r] of tabs) GROUP_OF[r] = g;
-for (const [old, to] of [["assets", "devices"], ["monitor", "alarms"]]) PAGES[old] = () => { location.replace(`#/${to}${location.hash.includes("?") ? "?" + location.hash.split("?")[1] : ""}`); return ""; }; // links from older releases
+for (const [old, to] of [["assets", "devices"], ["monitor", "alarms"], ["nas", "netdev"]]) PAGES[old] = () => { location.replace(`#/${to}${location.hash.includes("?") ? "?" + location.hash.split("?")[1] : ""}`); return ""; }; // links from older releases
 for (const [g, tabs] of Object.entries(GROUPS)) {
   for (const [r] of tabs) {
     const inner = PAGES[r];

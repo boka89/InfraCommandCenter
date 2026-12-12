@@ -62,6 +62,8 @@
       <h3>When (empty = any)</h3>
       <div class="faint acc-hint">Device type</div>${chips("types", [...new Set([...(d.types || []), "endpoint"])])}
       <div class="faint acc-hint">Site</div>${chips("sites", d.sites || [])}
+      <div class="faint acc-hint">Device group (Policy › Network devices)</div>${chips("groups", d.groups || [])}
+      <div class="faint acc-hint">Device role</div>${chips("roles", d.roles || [])}
       <div class="faint acc-hint">NAS (switch / access point)</div>${chips("nas", (d.nasClients || []).map((n) => n.device))}
       <div class="faint acc-hint">SSIDs, comma separated (Wi-Fi only)</div><div class="acc-add" style="margin-top:4px"><input data-rr="ssids" placeholder="SSIDs, comma separated (Wi-Fi only)" value="${esc(((p.match || {}).ssids || []).join(", "))}"></div>
       ${p.action === "reject" ? "" : `<h3>Then</h3><div class="faint acc-hint">VLAN · Filter-Id (ACL name on the switch or AP) · session timeout in seconds; leave empty to skip</div><div class="acc-add" style="margin-top:4px"><input data-rr="vlan" inputmode="numeric" placeholder="VLAN (1-4094)" value="${esc(p.vlan || "")}" style="max-width:150px">
@@ -76,18 +78,26 @@
         ${d.canManage ? `<button class="ghost sm" data-rr-up="${i}" ${i ? "" : "disabled"} title="Move up">↑</button><button class="ghost sm" data-rr-down="${i}" ${i < rules.length - 1 ? "" : "disabled"} title="Move down">↓</button><button class="ghost sm" data-rr-edit="${i}">Edit</button>` : ""}</li>`).join("");
     const df = d.defaults;
     return `${agentsCard(d)}
-      <div class="card" style="margin-top:14px"><div class="title"><h2>Rules</h2><span class="faint">first match wins · in <span class="mono">${esc(d.file)}</span></span></div>
+      <div class="acc-cols" style="margin-top:14px">
+        <div class="card"><div class="title"><h2>Authentication</h2></div>
+          <dl class="kv"><dt>Protocols</dt><dd>EAP-TLS only — the login certificate must chain to our CA</dd>
+          <dt>CRL expired</dt><dd><select id="rr-stale" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.staleCrl === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd></dl>
+          <p class="muted acc-note">The CRL is valid for 7 days. If the CA and ICC are both down longer than that, "reject" stops all logins (safe), "accept" keeps them working but ignores new revocations.</p>
+          ${d.canManage ? `<button class="ghost sm" data-rr-defaults="1" ${R.busy ? "disabled" : ""}>Save</button>` : ""}</div>
+        <div class="card"><div class="title"><h2>Accounting</h2></div>
+          <dl class="kv"><dt>Accounting</dt><dd>on — every login is stored in the <a href="#/log">RADIUS Logs</a></dd></dl>
+          <p class="muted acc-note">Time, device, NAS, SSID, MAC and VLAN are stored with every login; nothing else needs configuring.</p></div>
+        <div class="card"><div class="title"><h2>When nothing matches</h2></div>
+          <dl class="kv"><dt>No rule matches</dt><dd><select id="rr-unmatched" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.unmatched === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd></dl>
+          <p class="muted acc-note">The fallback for a valid certificate that no authorization rule matches.</p>
+          ${d.canManage ? `<button class="ghost sm" data-rr-defaults="1" ${R.busy ? "disabled" : ""}>Save</button>` : ""}</div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="title"><h2>Authorization rules</h2><span class="faint">first match wins · in <span class="mono">${esc(d.file)}</span></span></div>
         <p class="muted acc-note">Every login needs a valid, unrevoked certificate issued here. The device's RADIUS tab can pin a rule or a VLAN for that device.</p>
         <ul class="list rr-list">${rows || '<li class="faint">No rules yet.</li>'}</ul>
         ${d.canManage ? `<div class="acc-add"><button class="ghost sm" data-rr-add="1">Add rule</button><span class="sp"></span>
           ${dirty ? `<button class="ghost sm" data-rr-reset="1">Discard changes</button>` : ""}<button class="primary sm" data-rr-save="1" ${dirty && R.edit < 0 && !R.busy ? "" : "disabled"}>${R.busy === "policies" ? "Saving…" : "Save rules"}</button></div>` : ""}</div>
-      <div class="acc-cols" style="margin-top:14px">
-        <div class="card"><div class="title"><h2>Defaults</h2></div>
-          <dl class="kv"><dt>No rule matches</dt><dd><select id="rr-unmatched" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.unmatched === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd>
-          <dt>CRL expired</dt><dd><select id="rr-stale" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.staleCrl === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd></dl>
-          <p class="muted acc-note">The CRL is valid for 7 days. If the CA and ICC are both down longer than that, "reject" stops all logins (safe), "accept" keeps them working but ignores new revocations.</p>
-          ${d.canManage ? `<button class="ghost sm" data-rr-defaults="1" ${R.busy ? "disabled" : ""}>Save defaults</button>` : ""}</div>
-        <div class="card"><div class="title"><h2>Which rule matches?</h2></div>
+      <div class="card" style="margin-top:14px"><div class="title"><h2>Which rule matches?</h2></div>
           <form class="acc-add" data-rr-test="1"><input list="rr-devs" id="rr-t-dev" placeholder="Device id" value="${esc(R.test.device || "")}">
             <datalist id="rr-devs">${Object.entries(d.devices || {}).map(([id, v]) => `<option value="${esc(id)}">${esc(v.name)}</option>`).join("")}</datalist>
             <select id="rr-t-nas"><option value="">any NAS</option>${(d.nasClients || []).map((n) => `<option ${R.test.nas === n.device ? "selected" : ""}>${esc(n.device)}</option>`).join("")}</select>
@@ -96,24 +106,6 @@
   }
 
   /* ---------- NAS clients ---------- */
-  function nasView(d) {
-    const nas = R.nas || [];
-    const nodes = Object.entries(d.devices || {}).filter(([, v]) => v.kind === "node");
-    const seen = {}; (d.events || []).forEach((e) => { if (e.nas) seen[e.nas] = seen[e.nas] || e.at; });
-    return `<div class="card"><div class="title"><h2>NAS clients</h2><span class="faint">switches, access points and firewalls that send RADIUS requests</span></div>
-      <table class="tbl acc-tbl"><thead><tr><th>Device</th><th>Source IP / subnet</th><th>Secret name</th><th>Last request</th><th></th></tr></thead><tbody>
-      ${nas.map((n, i) => `<tr><td><a href="#/item?id=${encodeURIComponent(n.device)}&t=radius">${esc((d.devices[n.device] || {}).name || n.device)}</a></td>
-        <td>${d.canManage ? `<input class="rr-in" data-nas-ip="${i}" value="${esc(n.ip)}">` : esc(n.ip)}</td>
-        <td>${d.canManage ? `<input class="rr-in mono" data-nas-secret="${i}" value="${esc(n.secret)}">` : `<span class="mono">${esc(n.secret)}</span>`}</td>
-        <td class="faint">${esc(when(seen[n.device]))}</td><td class="num">${d.canManage ? `<button class="ghost sm" data-nas-del="${i}">Remove</button>` : ""}</td></tr>`).join("")
-        || '<tr><td colspan="5" class="faint">No NAS clients yet.</td></tr>'}</tbody></table>
-      ${d.canManage ? `<form class="acc-add" data-nas-add="1"><select id="nas-new"><option value="">Add an inventory device…</option>${nodes.filter(([id]) => !nas.some((n) => n.device === id)).map(([id, v]) => `<option value="${esc(id)}">${esc(v.name)} (${esc(v.type)})</option>`).join("")}</select>
-        <button class="ghost sm" type="submit">Add</button><span class="sp"></span><button class="primary sm" type="button" data-nas-save="1" ${R.busy ? "disabled" : ""}>${R.busy === "nasClients" ? "Saving…" : "Save NAS clients"}</button></form>` : ""}
-      <p class="muted acc-note">The shared secret itself is never stored in Git: put it in the RADIUS NAS secret under the secret name, e.g.
-        <span class="mono">kubectl create secret generic icc-radius-nas --from-literal=${esc((nas[0] || {}).secret || "sw01")}='…'</span> (Helm <span class="mono">radius.nasSecret</span>; Compose: a file <span class="mono">radius-nas/&lt;name&gt;</span>).
-        On the NAS, add both RADIUS servers with the same secret.</p></div>`;
-  }
-
   /* ---------- login log ---------- */
   const evTable = (rows, cols) => `<table class="tbl acc-tbl"><thead><tr><th>Time</th><th>Result</th>${cols.includes("device") ? "<th>Device</th>" : ""}<th>Reason</th><th>NAS · SSID</th><th>Client MAC</th><th>VLAN</th>${cols.includes("agent") ? "<th>Server</th>" : ""}</tr></thead><tbody>
     ${rows.map((e) => `<tr><td class="faint">${esc(when(e.at))}</td><td>${decPill(e.decision)}</td>
@@ -130,7 +122,7 @@
 
   function view(v) {
     if (!R.data) { load(); return `<div class="card"><div class="empty">${R.err ? esc(R.err) : "Loading…"}</div></div>`; }
-    return msgs() + (v === "nas" ? nasView(R.data) : v === "log" ? logView(R.data) : rulesView(R.data));
+    return msgs() + (v === "log" ? logView(R.data) : rulesView(R.data));
   }
 
   /* ---------- RADIUS tab on a device ---------- */
@@ -147,10 +139,20 @@
           <input id="rd-vlan" inputmode="numeric" placeholder="VLAN override" value="${esc(s.vlan || "")}" style="max-width:150px" ${d.canManage ? "" : "disabled"}>
           ${d.canManage ? `<button class="primary sm" type="submit" ${R.busy ? "disabled" : ""}>${R.busy === "device" ? "Saving…" : "Save"}</button>` : ""}</form>
         <p class="muted acc-note">${eff ? `Today: ${esc(eff.reason)}${Object.keys(eff.reply || {}).length ? ` (${esc(Object.entries(eff.reply).filter(([k]) => !k.startsWith("Tunnel-Type") && !k.startsWith("Tunnel-Medium")).map(([k, v]) => `${k.replace("Tunnel-Private-Group-Id", "VLAN")} ${v}`).join(", "))})` : ""}` : "Checking which rule applies…"} <a href="#/rules">Rules</a></p></div>
-      ${d.nas ? `<div class="card" style="margin-top:14px"><div class="title"><h2>NAS client</h2><a href="#/nas">NAS clients</a></div>
+      ${d.agent ? `<div class="card" style="margin-top:14px"><div class="title"><h2>Server certificate</h2>
+          <button class="ghost sm" data-rad-renew="${esc(d.agent.name)}" ${R.busy ? "disabled" : ""} title="Have this RADIUS pod re-key itself and get a new certificate">${R.busy === "renew" ? "Renewing…" : "Renew now"}</button></div>
+          <dl class="kv"><dt>Valid until</dt><dd>${esc((d.agent.serverCertNotAfter || "").slice(0, 10) || "—")}</dd><dt>Server</dt><dd class="mono">${esc(d.agent.name)}</dd><dt>Online</dt><dd>${d.agent.online ? "yes" : "no"}</dd></dl>
+          <p class="muted acc-note">The pod renews automatically at two thirds of the lifetime — use this to renew early or after an expiry. It re-keys itself on its next bundle poll.</p></div>` : ""}
+      ${d.nas ? `<div class="card" style="margin-top:14px"><div class="title"><h2>NAS client</h2><a href="#/netdev">Network devices</a></div>
         <dl class="kv"><dt>Source</dt><dd class="mono">${esc(d.nas.ip)}</dd><dt>Secret name</dt><dd class="mono">${esc(d.nas.secret)}</dd></dl>
         <h3>Last requests through this device</h3>${evTable(d.nasEvents || [], ["device"])}</div>` : ""}
       <div class="card" style="margin-top:14px"><div class="title"><h2>Last logins</h2><a href="#/log">All logins</a></div>${evTable(d.events || [], [])}</div>`;
+  }
+  async function renew(agent) {
+    R.busy = "renew"; R.err = ""; rerender();
+    try { const r = await papi("POST", "/radius/server-renew", { agent }); R.note = r.note; }
+    catch (e) { R.err = e.message; }
+    R.busy = ""; rerender();
   }
   async function saveDevice(id) {
     R.busy = "device"; R.err = ""; rerender();
@@ -208,6 +210,10 @@
     if (t.dataset.nasSecret !== undefined) R.nas[+t.dataset.nasSecret].secret = t.value.trim();
     if (t.id === "rd-vlan" && id) { const s = R.devForm[decodeURIComponent(id)]; if (s) s.vlan = +t.value || 0; }
     if (t.id === "rr-lq") { R.lq = t.value; render(true); const q = $("#rr-lq"); if (q && document.activeElement !== q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+  });
+  document.addEventListener("click", (e) => {
+    const rn = e.target.closest("[data-rad-renew]");
+    if (rn) { e.preventDefault(); return renew(rn.dataset.radRenew); }
   });
   window.addEventListener("hashchange", () => {
     R.err = ""; R.note = "";

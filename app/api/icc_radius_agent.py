@@ -159,6 +159,9 @@ def server_cert(bundle):
             need = (time.time() > nb + (na - nb) * 2 / 3 or f.get("subject", "").strip() != f"CN={name}" or not chain_ok)
         except Exception as ex:  # noqa: BLE001
             log("server certificate unreadable, renewing:", ex)
+    if NAME in bundle.get("serverRenew") or []:
+        log("ICC requested a server certificate renewal, re-keying")
+        need = True
     if need:
         try:
             with tempfile.TemporaryDirectory() as d:

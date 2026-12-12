@@ -13,6 +13,7 @@ import http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "api"))
+import yaml  # noqa: E402
 import pki_test as P  # noqa: E402
 import icc_radius_policy as pol  # noqa: E402
 
@@ -210,8 +211,15 @@ def main():
         check("agent: server key stays in the pod", not os.path.exists(os.path.join(repo, "pki", "certs", "server.key"))
               and oct(os.stat(os.path.join(state, "server.key")).st_mode & 0o777) == "0o600")
         st, recs, _ = call("GET", "/papi/pki")
-        srv_rec = [c for c in recs["certs"] if c.get("kind") == "server"]
-        check("server certificate recorded (revocable in the GUI)", len(srv_rec) == 1 and srv_rec[0]["agent"] == "radius-0", srv_rec)
+        check("server certificates stay off the Certificates page", all(c.get("kind") != "server" for c in recs["certs"]), recs["certs"])
+        rec_files = [n for n in os.listdir(os.path.join(repo, "pki", "certs")) if n.endswith(".yaml")]
+        srv_rec = []
+        for n in rec_files:
+            with open(os.path.join(repo, "pki", "certs", n)) as f:
+                r = yaml.safe_load(f) or {}
+            if r.get("kind") == "server":
+                srv_rec.append(r)
+        check("server certificate recorded (renewable on the RADIUS node)", len(srv_rec) == 1 and srv_rec[0]["agent"] == "radius-0", srv_rec)
         st, _, _ = call("POST", "/papi/sd/radius/server-cert", {"csr": "x"}, headers={"Authorization": "Bearer nope"})
         check("server-cert needs the token", st == 401)
 
