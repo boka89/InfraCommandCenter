@@ -33,7 +33,7 @@ spec:
           args: ["--password-file", "/home/step/secrets/password", "/home/step/config/ca.json"]
           securityContext:
             allowPrivilegeEscalation: false
-            capabilities: {drop: [ALL]}
+            capabilities: {drop: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, MKNOD, NET_ADMIN, NET_RAW, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT]}  # keep NET_BIND_SERVICE: step-ca ships a file capability, and drop ALL makes exec EPERM
           ports: [{name: https, containerPort: 9000}]
           readinessProbe: {httpGet: {path: /health, port: https, scheme: HTTPS}, periodSeconds: 10}
           livenessProbe: {httpGet: {path: /health, port: https, scheme: HTTPS}, initialDelaySeconds: 15, periodSeconds: 30}
