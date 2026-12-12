@@ -152,7 +152,11 @@ def server_cert(bundle):
             nb = calendar.timegm(time.strptime(re.sub(r"\s+", " ", f["notBefore"].strip()), "%b %d %H:%M:%S %Y GMT"))
             na = calendar.timegm(time.strptime(re.sub(r"\s+", " ", f["notAfter"].strip()), "%b %d %H:%M:%S %Y GMT"))
             S["serverCertNotAfter"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(na))
-            need = time.time() > nb + (na - nb) * 2 / 3 or f.get("subject", "").strip() != f"CN={name}"
+            chain_ok = True
+            ca = os.path.join(RUN, "ca.pem")  # a cert from a previous CA would be rejected by the clients after a PKI regen
+            if os.path.exists(ca):
+                chain_ok = subprocess.run(["openssl", "verify", "-CAfile", ca, crt], capture_output=True).returncode == 0
+            need = (time.time() > nb + (na - nb) * 2 / 3 or f.get("subject", "").strip() != f"CN={name}" or not chain_ok)
         except Exception as ex:  # noqa: BLE001
             log("server certificate unreadable, renewing:", ex)
     if need:
