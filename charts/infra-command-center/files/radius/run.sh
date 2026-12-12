@@ -16,11 +16,17 @@ until [ -s "$R/clients.conf" ] && [ -s "$R/ca.pem" ] && [ -s "$R/server.pem" ] &
 	sleep 2
 done
 
+# Kubernetes mounts the ConfigMap volume dir 0777, and radiusd refuses a globally writable raddb: run from a private copy
+PRIV=${ICC_RADIUS_PRIV_RADDB:-/tmp/raddb}
+private() {
+	rm -rf "$PRIV"; mkdir -p "$PRIV" && cp -L "$D"/* "$PRIV"/ 2>/dev/null
+	echo "$PRIV"
+}
 sum() { cat $FILES 2>/dev/null | md5sum; }
 pid=""
 start() {
 	cur=$(sum)
-	"$BIN" -d "$D" -f -l stdout $ICC_RADIUS_ARGS &
+	"$BIN" -d "$(private)" -f -l stdout $ICC_RADIUS_ARGS &
 	pid=$!
 }
 stop() {
