@@ -507,7 +507,18 @@ class Webhook:
                 info = icc_pki.cert_info(open(crt).read().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n")
                 nb = time.mktime(time.strptime(info["notBefore"], "%Y-%m-%dT%H:%M:%SZ"))
                 na = time.mktime(time.strptime(info["notAfter"], "%Y-%m-%dT%H:%M:%SZ"))
-                if WEBHOOK_HOST in [s.split(":", 1)[1] for s in info["sans"]] and time.time() < nb + (na - nb) * 2 / 3:
+                chain = icc_pki.cached("root.crt") or b""
+                imd = icc_pki.cached("intermediate.crt") or b""
+                if chain and imd:  # step-ca verifies the webhook TLS against the current CA: a cert from a previous CA fails it
+                    with tempfile.TemporaryDirectory() as v:
+                        open(os.path.join(v, "c"), "wb").write(open(crt, "rb").read())
+                        open(os.path.join(v, "i"), "wb").write(imd)
+                        open(os.path.join(v, "r"), "wb").write(chain)
+                        ok = subprocess.run(["openssl", "verify", "-CAfile", os.path.join(v, "i"), "-untrusted", os.path.join(v, "r"),
+                                             os.path.join(v, "c")], capture_output=True).returncode == 0
+                else:
+                    ok = True
+                if WEBHOOK_HOST in [s.split(":", 1)[1] for s in info["sans"]] and ok and time.time() < nb + (na - nb) * 2 / 3:
                     self.cert_until = nb + (na - nb) * 2 / 3
                     return True
             except Exception:  # noqa: BLE001
