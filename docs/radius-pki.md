@@ -2,7 +2,17 @@
 
 > **Status: in development.** Ready: the certificate authority (device certificates issued and revoked from ICC, public CRL), the RADIUS servers (FreeRADIUS, two pods, EAP-TLS with rules, VLAN assignment and a login log) and self-service onboarding of BYOD endpoints (iPhone, iPad, Mac, Windows, Android, Linux) without an MDM. The plan is in the [roadmap](../ROADMAP.md).
 
-Devices on the network get a machine certificate from ICC's certificate authority and authenticate with it on switch ports and Wi-Fi (802.1X, EAP-TLS). There is no separate RADIUS inventory: every device in `inventory.yaml` has a **RADIUS** tab, and the **Policy** menu holds the rules, the NAS clients, the login log, the CA and all certificates.
+Devices on the network get a machine certificate from ICC's certificate authority and authenticate with it on switch ports and Wi-Fi (802.1X, EAP-TLS). There is no separate RADIUS inventory: every device in `inventory.yaml` has a **RADIUS** tab, and the **Policy** menu holds the BYOD endpoints, the network devices, the rules, the NAS clients, the login log, the CA and all certificates.
+
+The Policy menu:
+
+| Submenu | File | What it holds |
+|---|---|---|
+| Endpoints | `endpoints.yaml` | BYOD phones, tablets and laptops with a free, nestable group hierarchy (`groups:` in the same file) |
+| Network devices | `netgroups.yaml` | The inventory's switches, APs, firewalls and gateways (`type: network`), grouped any way you like |
+| RADIUS rules / NAS clients / Logins | `radius.yaml`, `radius-devices.yaml` | The EAP-TLS policy, the NAS clients and the login log |
+| Certificate authority | `cert-templates.yaml` | Root and intermediate, the CRL, and the signing templates (three predefined, plus your own) |
+| Certificates | `pki/certs/` | Every certificate; issuing from a CSR (with or without a device, with a template) sits on top of the page |
 
 ## How it fits together
 
@@ -140,7 +150,7 @@ This runs one RADIUS server on the ICC host (UDP 1812/1813). For the second one,
 
 ## Onboarding endpoints (BYOD, no MDM)
 
-Phones, tablets and laptops that are not in `inventory.yaml` are **endpoints** (Inventory › Endpoints). Small businesses rarely have an MDM, so the owner enrolls the device: an administrator adds the endpoint (name, owner, system) and gets a **one-time link** with a QR code. The owner opens it on the device, at `<public url>/onboard/`, without signing in, and gets what that system installs on its own:
+Phones, tablets and laptops that are not in `inventory.yaml` are **endpoints** (Policy › Endpoints). Small businesses rarely have an MDM, so the owner enrolls the device: an administrator adds the endpoint (name, owner, system) and gets a **one-time link** with a QR code. The owner opens it on the device, at `<public url>/onboard/`, without signing in, and gets what that system installs on its own:
 
 | System | What the page hands out | Key made on |
 |---|---|---|
@@ -151,7 +161,7 @@ Phones, tablets and laptops that are not in `inventory.yaml` are **endpoints** (
 
 Without SCEP set up, the Apple profile carries a PKCS#12 made by ICC instead (works the same; the key is not created on the device).
 
-Every endpoint gets a **machine certificate**: CN = the endpoint id, `urn:icc:device:<id>`, client auth only. RADIUS sees it as a device of type `endpoint`, so rules can match `types: [endpoint]` (for example a BYOD VLAN). The endpoint's page (Inventory › Endpoints › name) has its certificates and RADIUS settings like any device.
+Every endpoint gets a **machine certificate**: CN = the endpoint id, `urn:icc:device:<id>`, client auth only. RADIUS sees it as a device of type `endpoint`, so rules can match `types: [endpoint]` (for example a BYOD VLAN). The endpoint's page (Policy › Endpoints › name) has its certificates and RADIUS settings like any device.
 
 **Links.** A link works once and expires after `linkDays` (default 7). ICC stores only a hash of it (on `/data/onboard.json`, never in Git) and shows it once: if it gets lost, make a new one. *New link* on an enrolled endpoint re-enrolls it (new phone, expiring certificate); once the new certificate is issued, the older one is revoked as `superseded`. *Remove* revokes the endpoint's certificates (`cessationOfOperation`) and deletes it. Downloads are single-use tickets valid 5 minutes, so the link's token never appears in a URL that nginx logs.
 

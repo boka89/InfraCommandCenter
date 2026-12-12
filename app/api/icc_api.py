@@ -113,7 +113,8 @@ FILE_OVERRIDES = {"icc.yaml": E("ICC_INSTANCE_FILE", ""), "inventory.yaml": E("I
                   "planner.md": E("ICC_PLANNER_FILE", ""), "changelog.md": E("ICC_CHANGELOG_FILE", ""),
                   "networks.yaml": E("ICC_NETWORKS_FILE", ""), "access.yaml": E("ICC_ACCESS_FILE", ""),
                   "access-status.yaml": E("ICC_ACCESS_STATUS_FILE", ""), "radius.yaml": E("ICC_RADIUS_FILE", ""),
-                  "radius-devices.yaml": E("ICC_RADIUS_DEVICES_FILE", ""), "endpoints.yaml": E("ICC_ENDPOINTS_FILE", "")}
+                  "radius-devices.yaml": E("ICC_RADIUS_DEVICES_FILE", ""), "endpoints.yaml": E("ICC_ENDPOINTS_FILE", ""),
+                  "netgroups.yaml": E("ICC_NETGROUPS_FILE", ""), "cert-templates.yaml": E("ICC_CERT_TEMPLATES_FILE", "")}
 SETTINGS_DIR = E("ICC_SETTINGS_DIR", "").strip("/")
 ICONS_DIR = E("ICC_ICONS_DIR", "").strip("/")   # extra service icons in the config repo (default: <config path>/icons)
 ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ico": "image/x-icon"}
@@ -952,6 +953,7 @@ def pki_view(sess, device=""):
     return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
             "ca": icc_pki.ca_view(), "certDays": icc_pki.CERT_DAYS, "reasons": list(icc_pki.REASONS),
             "certs": [{k: v for k, v in r.items() if k != "pem"} for r in recs], "dir": rp(PKI_DIR),
+            "templates": cert_templates(),
             "publicUrls": {n: (PUBLIC_URL + "/pki/" + n) if PUBLIC_URL else "/pki/" + n for n in ("root.crt", "intermediate.crt", "intermediate.crl")}}
 
 
@@ -990,20 +992,33 @@ def _pki_commit(sess, rec, what):
 
 
 def pki_issue(sess, b):
-    """b: {device, mode: csr|keygen, csr, password, dns: [..], days}"""
+    """b: {device, mode: csr|keygen, csr, password, dns: [..], days, template}; device may be empty (free CSR signing)"""
     _pki_guard(sess)
     device = str(b.get("device") or "")
     with git_lock:
         repo_sync()
-        if device not in radius_devices():
+        if device and device not in radius_devices():
             raise ValueError("Pick a device from the inventory (or an endpoint).")
-    days = max(1, min(int(b.get("days") or icc_pki.CERT_DAYS), 730))
+    tmpl = None
+    tid = str(b.get("template") or "")
+    if tid:
+        ts = cert_templates()
+        tmpl = next((t for t in ts["preset"] + ts["custom"] if t["id"] == tid), None)
+        if not tmpl:
+            raise ValueError("No such signing template.")
+    days = max(1, min(int(b.get("days") or (tmpl["days"] if tmpl else icc_pki.CERT_DAYS)), 730))
     mode = str(b.get("mode") or "")
     if mode == "csr":
         csr = str(b.get("csr") or "").strip()
         ci = icc_pki.csr_info(csr)
-        cn = ci["cn"] or device
-        sans = icc_pki.device_sans(device, ci["sans"])
+        sans = [s for s in ci["sans"] if s.split(":", 1)[0] in ("dns", "ip", "email", "uri")]
+        if tmpl:
+            sans += [s for s in tmpl["sans"] if s not in sans]
+        cn = ci["cn"] or (tmpl["cn"] if tmpl else "") or device
+        if not cn:
+            raise ValueError("The CSR has no common name and no template or device fills one in.")
+        if device:
+            sans = icc_pki.device_sans(device, sans)
         pem = icc_pki.sign(csr + "\n", cn, icc_pki.step_sans(sans), days)
         p12 = None
     elif mode == "keygen":
@@ -1013,6 +1028,8 @@ def pki_issue(sess, b):
         dns = [d.strip().lower() for d in (b.get("dns") or []) if str(d).strip()][:10]
         if any(not re.fullmatch(r"[a-z0-9*]([a-z0-9.-]{0,251}[a-z0-9])?", d) for d in dns):
             raise ValueError("DNS names: letters, digits, dots and hyphens.")
+        if not dns and not device:
+            raise ValueError("Give at least one DNS name (or pick a device).")
         sans = icc_pki.device_sans(device, [f"dns:{d}" for d in dns])
         pem, p12 = icc_pki.keygen(dns[0] if dns else device, sans, pw, days)
     else:
@@ -1051,6 +1068,178 @@ def pki_revoke(sess, b, system=False):
     log("pki revoke", rec["serial"], reason, "by", sess["u"])
     threading.Thread(target=icc_pki.refresh, kwargs={"force": True}, daemon=True).start()
     return {k: v for k, v in rec.items() if k != "pem"}
+
+
+# ------------------------------------------------------------------ Policy: groups (endpoints, network devices) + signing templates
+GROUP_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+def groups_norm(value):
+    """a group tree, flat with parent references: [{id, name, parent}]; ids unique, parents exist, no loops"""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        raise ValueError("groups")
+    out, seen = [], set()
+    for g in value:
+        if not isinstance(g, dict):
+            raise ValueError("groups")
+        gid = str(g.get("id") or "").strip()
+        if not GROUP_ID_RE.fullmatch(gid) or gid in seen:
+            raise ValueError(f"Group id “{gid or '(empty)'}” is missing, malformed or used twice.")
+        seen.add(gid)
+        out.append({"id": gid, "name": str(g.get("name") or "").strip()[:80] or gid, "parent": str(g.get("parent") or "").strip()})
+    ids = {g["id"] for g in out}
+    for g in out:
+        if g["parent"] and g["parent"] not in ids:
+            raise ValueError(f"Group {g['id']}: parent “{g['parent']}” does not exist.")
+    for g in out:  # a parent chain must never reach back to the group itself
+        path = set()
+        cur = g
+        while cur["parent"]:
+            if cur["id"] in path:
+                raise ValueError(f"Group {g['id']}: the parents form a loop.")
+            path.add(cur["id"])
+            cur = next((x for x in out if x["id"] == cur["parent"]), None)
+            if cur is None:
+                break
+    return out
+
+
+def _groups_assign(assign, known_ids, group_ids):
+    """filter {item: group} to existing items and groups"""
+    if not isinstance(assign, dict):
+        return {}
+    return {str(k): str(v) for k, v in assign.items() if str(k) in known_ids and str(v) in group_ids}
+
+
+CERT_TEMPLATE_HEAD = "# Signing templates of the certificate authority (Policy > Certificate authority), editable in ICC.\n"
+CERT_TEMPLATE_PRESET = [
+    {"id": "device-1y", "name": "Device certificate · 1 year", "days": 365, "cn": "", "sans": []},
+    {"id": "device-90d", "name": "Device certificate · 90 days", "days": 90, "cn": "", "sans": []},
+    {"id": "server-1y", "name": "Server certificate · 1 year", "days": 365, "cn": "", "sans": []},
+]
+
+
+def cert_templates():
+    raw = load_yaml("cert-templates.yaml")
+    out = []
+    for t in ((raw.get("templates") if isinstance(raw, dict) else None) or []):
+        if isinstance(t, dict) and GROUP_ID_RE.fullmatch(str(t.get("id") or "")):
+            try:
+                days = max(1, min(int(t.get("days") or 365), 730))
+            except (TypeError, ValueError):
+                days = 365
+            out.append({"id": str(t["id"]), "name": str(t.get("name") or t["id"]).strip()[:80] or str(t["id"]), "days": days,
+                        "cn": str(t.get("cn") or "").strip()[:120],
+                        "sans": [str(s).strip() for s in (t.get("sans") or []) if str(s).strip()][:20]})
+    return {"preset": CERT_TEMPLATE_PRESET, "custom": out}
+
+
+def cert_templates_save(sess, b):
+    _pki_guard(sess)
+    value = b.get("value")
+    if not isinstance(value, list):
+        raise ValueError("templates")
+    out = []
+    for t in value:
+        if not isinstance(t, dict):
+            raise ValueError("templates")
+        tid = str(t.get("id") or "").strip()
+        if not GROUP_ID_RE.fullmatch(tid):
+            raise ValueError(f"Template id “{tid or '(empty)'}” is missing, malformed or too long.")
+        sans = []
+        for s in (t.get("sans") or []):
+            s = str(s).strip()
+            if s and s.split(":", 1)[0] not in ("dns", "ip", "email", "uri"):
+                raise ValueError(f"SAN “{s}”: use a dns:, ip:, email: or uri: prefix.")
+            if s:
+                sans.append(s)
+        try:
+            days = max(1, min(int(t.get("days") or 365), 730))
+        except (TypeError, ValueError):
+            raise ValueError("Template validity must be a number of days.")
+        out.append({"id": tid, "name": str(t.get("name") or tid).strip()[:80] or tid, "days": days,
+                    "cn": str(t.get("cn") or "").strip()[:120], "sans": sans[:20]})
+    if len({t["id"] for t in out}) != len(out):
+        raise ValueError("Two templates share the same id.")
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            os.makedirs(os.path.dirname(fp("cert-templates.yaml")) or ".", exist_ok=True)
+            with open(fp("cert-templates.yaml"), "w", encoding="utf-8") as fh:
+                fh.write(CERT_TEMPLATE_HEAD + yaml.safe_dump({"templates": out}, sort_keys=False, allow_unicode=True, width=200))
+            changelog_add(sess, "PKI: signing templates updated (via ICC).")
+            if commit_push(sess, f"pki: signing templates updated (by {sess['u']} via ICC)", [rp("cert-templates.yaml"), rp("changelog.md")]):
+                return cert_templates()
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+NETGROUP_HEAD = "# Groups of the network devices (Policy > Network devices), editable in ICC.\n"
+
+
+def _net_devices():
+    """the inventory devices that speak network protocols (type: network): switches, APs, firewalls, gateways"""
+    return [{k: n.get(k, "") for k in ("id", "name", "site", "role", "os", "ip")}
+            for n in inventory().get("nodes") or [] if n.get("type") == "network"]
+
+
+def netgroups_view(sess):
+    raw = load_yaml("netgroups.yaml")
+    raw = raw if isinstance(raw, dict) else {}
+    groups = groups_norm(raw.get("groups"))
+    devs = _net_devices()
+    ids = {d["id"] for d in devs}
+    assign = _groups_assign(raw.get("devices"), ids, {g["id"] for g in groups})
+    return {"canManage": icc_pki.can_manage(sess["u"]), "file": rp("netgroups.yaml"), "groups": groups,
+            "assign": assign, "devices": devs, "sites": sorted({d["site"] for d in devs if d["site"]})}
+
+
+def netgroups_save(sess, b):
+    _pki_guard(sess)
+    groups = groups_norm(b.get("groups"))
+    devs = {d["id"] for d in _net_devices()}
+    assign = _groups_assign(b.get("assign"), devs, {g["id"] for g in groups})
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            os.makedirs(os.path.dirname(fp("netgroups.yaml")) or ".", exist_ok=True)
+            with open(fp("netgroups.yaml"), "w", encoding="utf-8") as fh:
+                fh.write(NETGROUP_HEAD + yaml.safe_dump({"groups": groups, "devices": assign}, sort_keys=False, allow_unicode=True, width=200))
+            changelog_add(sess, "Network device groups updated (via ICC).")
+            if commit_push(sess, f"netgroups: groups updated (by {sess['u']} via ICC)", [rp("netgroups.yaml"), rp("changelog.md")]):
+                return netgroups_view(sess)
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def endpoint_groups_save(sess, b):
+    """save the endpoint group tree and the per-endpoint assignment"""
+    _manage_guard(sess)
+    groups = groups_norm(b.get("groups"))
+    gids = {g["id"] for g in groups}
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = _endpoints_raw()
+            known = {e["id"] for e in raw["endpoints"]}
+            assign = b.get("assign")
+            amap = {}
+            if isinstance(assign, dict):
+                for k, v in assign.items():
+                    if str(k) in known:
+                        amap[str(k)] = str(v).strip()  # "" = unassign
+            raw["groups"] = groups
+            for e in raw["endpoints"]:
+                if e["id"] in amap:
+                    if amap[e["id"]] in gids:
+                        e["group"] = amap[e["id"]]
+                    else:
+                        e.pop("group", None)
+                elif e.get("group") and e.get("group") not in gids:
+                    e.pop("group", None)
+            if _endpoints_write(sess, raw, "groups updated"):
+                return endpoints_view(sess)
+    raise RuntimeError("Git push failed twice, try again.")
 
 
 # ------------------------------------------------------------------ RADIUS (EAP-TLS policy; FreeRADIUS pods + agents, see icc_radius.py)
@@ -1240,8 +1429,11 @@ def _endpoints_raw():
 
 def _endpoints_write(sess, raw, what, extra=()):
     os.makedirs(os.path.dirname(fp("endpoints.yaml")) or ".", exist_ok=True)
+    payload = {"endpoints": raw["endpoints"]}
+    if raw.get("groups"):
+        payload["groups"] = raw["groups"]
     with open(fp("endpoints.yaml"), "w", encoding="utf-8") as fh:
-        fh.write(icc_onboard.HEAD + yaml.safe_dump({"endpoints": raw["endpoints"]}, sort_keys=False, allow_unicode=True, width=200))
+        fh.write(icc_onboard.HEAD + yaml.safe_dump(payload, sort_keys=False, allow_unicode=True, width=200))
     changelog_add(sess, f"Endpoints: {what} (via ICC).")
     return commit_push(sess, f"endpoints: {what} (by {sess['u']} via ICC)", [rp("endpoints.yaml"), rp("changelog.md"), *extra])
 
@@ -1257,16 +1449,18 @@ def _manage_guard(sess):
 
 def endpoints_view(sess):
     certs = pki_records()
+    eraw = load_yaml("endpoints.yaml")
+    groups = groups_norm(eraw.get("groups") if isinstance(eraw, dict) else None)
     out = []
     for e in endpoints():
         cs = [c for c in certs if c.get("device") == e["id"]]
         act = [c for c in cs if c["state"] == "active"]
-        out.append({**{k: e.get(k, "") for k in ("id", "name", "owner", "platform", "site", "status", "createdAt", "createdBy", "enrolledAt", "enrolledVia")},
+        out.append({**{k: e.get(k, "") for k in ("id", "name", "owner", "platform", "site", "status", "createdAt", "createdBy", "enrolledAt", "enrolledVia", "group")},
                     "link": icc_onboard.link_state(e["id"]), "certs": len(cs), "activeCerts": len(act),
                     "notAfter": max((c.get("notAfter") or "" for c in act), default="")})
     return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
             "scep": icc_onboard.scep_enabled(), "settings": onboard_cfg(), "platforms": icc_onboard.PLATFORMS,
-            "serverName": icc_radius.SERVER_NAME, "file": rp("endpoints.yaml"), "endpoints": out,
+            "serverName": icc_radius.SERVER_NAME, "file": rp("endpoints.yaml"), "endpoints": out, "groups": groups,
             "sites": [s.get("id") for s in inventory().get("sites") or [] if s.get("id")]}
 
 
@@ -2512,6 +2706,10 @@ class H(BaseHTTPRequestHandler):
                 with git_lock:
                     repo_sync()
                     return self.send(200, endpoints_view(s))
+            if p == "/papi/netgroups":
+                with git_lock:
+                    repo_sync()
+                    return self.send(200, netgroups_view(s))
             if p == "/papi/radius":
                 with git_lock:
                     repo_sync()
@@ -2860,11 +3058,12 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, edit_access(s, b))
                 except ValueError as ex:
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
-            me = re.fullmatch(r"/papi/endpoints/(create|link|delete|settings)", p)
+            me = re.fullmatch(r"/papi/endpoints/(create|link|delete|settings|groups)", p)
             if me:
                 if not icc_pki.enabled():
                     return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
-                fn = {"create": endpoint_create, "link": endpoint_link, "delete": endpoint_delete, "settings": onboard_settings_save}[me.group(1)]
+                fn = {"create": endpoint_create, "link": endpoint_link, "delete": endpoint_delete, "settings": onboard_settings_save,
+                      "groups": endpoint_groups_save}[me.group(1)]
                 try:
                     return self.send(200, fn(s, b))
                 except PermissionError as ex:
@@ -2888,11 +3087,21 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
                 except RuntimeError as ex:
                     return self.send(502, {"error": str(ex)})
-            if p in ("/papi/pki/issue", "/papi/pki/revoke"):
+            if p == "/papi/netgroups":
+                try:
+                    return self.send(200, netgroups_save(s, b))
+                except PermissionError as ex:
+                    return self.send(403, {"error": str(ex)})
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the groups."})
+                except RuntimeError as ex:
+                    return self.send(502, {"error": str(ex)})
+            if p in ("/papi/pki/issue", "/papi/pki/revoke", "/papi/pki/templates"):
                 if not icc_pki.enabled():
                     return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
                 try:
-                    return self.send(200, pki_issue(s, b) if p.endswith("issue") else pki_revoke(s, b))
+                    return self.send(200, cert_templates_save(s, b) if p.endswith("templates")
+                                     else (pki_issue(s, b) if p.endswith("issue") else pki_revoke(s, b)))
                 except PermissionError as ex:
                     return self.send(403, {"error": str(ex)})
                 except ValueError as ex:

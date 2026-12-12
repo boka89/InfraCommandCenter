@@ -1,14 +1,14 @@
-/* Policy page (#/policy): RADIUS and PKI. Certificate authority (root, intermediate, CRL) and every issued certificate;
-   the RADIUS tab on inventory devices (window.ICCPki.itemTab) issues and revokes that device's certificates.
+/* Policy pages (menu Policy): Endpoints, Network devices, RADIUS rules/NAS clients/Logins (radius.js), the certificate
+   authority (root, intermediate, CRL, signing templates) and every issued certificate with issuing from a CSR on top.
    Certificates are signed by step-ca; ICC keeps one record per certificate in the config repository (pki/certs/),
-   so every issue and revocation is a commit and a changelog line. The RADIUS views (rules, NAS clients, logins) and
-   the device's RADIUS settings come from radius.js (window.ICCRadius).
+   so every issue and revocation is a commit and a changelog line. The RADIUS tab on inventory devices
+   (window.ICCPki.itemTab) issues and revokes that device's certificates.
    SPDX-License-Identifier: Apache-2.0 */
 (() => {
   const P = (S.pki = { data: null, err: "", loading: false, busy: "", arm: "", reason: "unspecified", note: "", q: "", st: "all",
-    form: { mode: "csr", csr: "", dns: "", pw: "", days: "" } });
+    form: { mode: "csr", csr: "", dns: "", pw: "", days: "", device: "", template: "" }, tmpl: null });
   const enabled = () => !!(ICC().features || {}).pki;
-  const rerender = () => { if (current === "policy" || current === "item") render(); };
+  const rerender = () => { if (POLICY_ROUTES.includes(current) || current === "item") render(); };
   const day = (iso) => (iso ? String(iso).slice(0, 10) : "—");
   const short = (s) => (s && s.length > 16 ? `${s.slice(0, 8)}…${s.slice(-6)}` : s || "");
   const ST = { active: ["ok", "active"], revoked: ["bad", "revoked"], expired: ["idle", "expired"] };
@@ -27,14 +27,14 @@
   }
   async function issue(device) {
     const f = P.form; P.busy = "issue"; P.err = ""; P.note = ""; rerender();
-    const body = { device, mode: f.mode, days: +f.days || undefined };
+    const body = { device, mode: f.mode, days: +f.days || undefined, template: f.template || "" };
     if (f.mode === "csr") body.csr = f.csr; else { body.password = f.pw; body.dns = f.dns.split(/[\s,]+/).filter(Boolean); }
     try {
       const r = await papi("POST", "/pki/issue", body);
-      if (r.p12) download(`${device}-${r.cert.serial.slice(0, 8)}.p12`, Uint8Array.from(atob(r.p12), (ch) => ch.charCodeAt(0)), "application/x-pkcs12");
-      else download(`${device}-${r.cert.serial.slice(0, 8)}.crt`, r.pem, "application/x-pem-file");
+      if (r.p12) download(`${device || r.cert.subject}-${r.cert.serial.slice(0, 8)}.p12`, Uint8Array.from(atob(r.p12), (ch) => ch.charCodeAt(0)), "application/x-pkcs12");
+      else download(`${device || r.cert.subject}-${r.cert.serial.slice(0, 8)}.crt`, r.pem, "application/x-pem-file");
       P.note = `Issued ${r.cert.subject}, valid until ${day(r.cert.notAfter)}. ${r.p12 ? "The PKCS#12 file (key + certificate + chain) was downloaded; ICC does not keep the key." : "The certificate was downloaded."}`;
-      P.form = { mode: f.mode, csr: "", dns: "", pw: "", days: "" };
+      P.form = { mode: f.mode, csr: "", dns: "", pw: "", days: "", device: "", template: f.template };
       await load();
     } catch (e) { P.err = e.message; }
     P.busy = ""; rerender();
@@ -45,6 +45,13 @@
     catch (e) { P.err = e.message; }
     P.busy = ""; rerender();
   }
+  async function saveTemplates() {
+    P.busy = "templates"; P.err = ""; P.note = ""; rerender();
+    try { P.data = Object.assign(P.data, { templates: await papi("POST", "/pki/templates", { value: P.tmpl }) }); P.tmpl = null; P.note = "Signing templates saved."; }
+    catch (e) { P.err = e.message; }
+    P.busy = ""; rerender();
+  }
+  const tmplRows = () => [...P.data.templates.preset.map((t) => ({ ...t, preset: true })), ...P.data.templates.custom];
 
   const revokeCell = (c) => {
     if (c.state !== "active" || !P.data.canManage) return c.state === "revoked" ? `<span class="faint">${esc(day(c.revokedAt))} · ${esc(c.reason || "")}</span>` : "";
@@ -54,7 +61,7 @@
       <button class="ghost sm" data-pki-cancel="1">Keep</button>`;
   };
   const certTable = (rows, withDevice) => `<table class="tbl acc-tbl"><thead><tr>${withDevice ? "<th>Device</th>" : ""}<th>Subject</th><th>Serial</th><th>Expires</th><th>Status</th><th>Issued</th><th></th></tr></thead><tbody>
-    ${rows.map((c) => `<tr>${withDevice ? `<td><a href="#/item?id=${encodeURIComponent(c.device)}&t=radius">${esc(c.device)}</a></td>` : ""}
+    ${rows.map((c) => `<tr>${withDevice ? `<td>${c.device ? `<a href="#/item?id=${encodeURIComponent(c.device)}&t=radius">${esc(c.device)}</a>` : '<span class="faint">—</span>'}</td>` : ""}
       <td class="acc-who"><b title="${esc(c.subject)}">${esc(c.subject)}</b><div class="sub mono">${esc((c.sans || []).join(", "))}</div></td>
       <td class="mono" title="${esc(c.serial)}">${esc(short(c.serial))}</td>
       <td>${esc(day(c.notAfter))}${soon(c) ? ' <span class="pill warn">soon</span>' : ""}</td><td>${stPill(c)}</td>
@@ -73,32 +80,76 @@
     const crl = d.ca.crl, u = d.publicUrls;
     return `<div class="acc-cols">${caCard("Root CA", d.ca.root)}${caCard("Intermediate CA", d.ca.intermediate)}</div>
       <div class="card" style="margin-top:14px"><div class="title"><h2>Certificate revocation list</h2>${crl ? (crl.stale ? '<span class="pill bad">expired</span>' : '<span class="pill ok">current</span>') : '<span class="pill idle">none yet</span>'}</div>
-        ${crl ? `<dl class="kv"><dt>Published</dt><dd>${esc(fmtDT(Date.parse(crl.thisUpdate)))}</dd><dt>Next update</dt><dd>${esc(fmtDT(Date.parse(crl.nextUpdate)))}</dd><dt>Revoked</dt><dd>${crl.revoked}</dd></dl>` : ""}
+        ${crl ? `<dl class="kv"><dt>Published</dt><dd>${esc(fmtDT(Date.parse(crl.thisUpdate)))}</dd><dt>Next update</dd><dd>${esc(fmtDT(Date.parse(crl.nextUpdate)))}</dd><dt>Revoked</dt><dd>${crl.revoked}</dd></dl>` : ""}
         <p class="muted acc-note">Public, no sign-in: <a href="/pki/intermediate.crl">${esc(u["intermediate.crl"])}</a> · <a href="/pki/intermediate.crt">intermediate.crt</a> · <a href="/pki/root.crt">root.crt</a>. These URLs are in every certificate; RADIUS and clients fetch the CRL from there.</p>
-        ${Object.entries(d.ca.errors || {}).map(([k, v]) => `<div class="acc-err">${k === "crl" ? "CRL" : "CA"}: ${esc(v)}</div>`).join("")}</div>`;
+        ${Object.entries(d.ca.errors || {}).map(([k, v]) => `<div class="acc-err">${k === "crl" ? "CRL" : "CA"}: ${esc(v)}</div>`).join("")}</div>
+      ${templatesCard(d)}`;
+  }
+  /* signing templates: predefined (read-only) plus custom ones in cert-templates.yaml */
+  function templatesCard(d) {
+    const editing = P.tmpl !== null;
+    const list = editing ? P.tmpl : [...d.templates.preset.map((t) => ({ ...t, preset: true })), ...d.templates.custom];
+    const row = (t, i) => t.preset
+      ? `<tr><td><b>${esc(t.name)}</b><div class="sub mono">${esc(t.id)}</div></td><td>${t.days} days</td><td class="mono">${esc(t.cn || "—")}</td><td class="mono sub">${esc((t.sans || []).join(", ") || "—")}</td><td><span class="pill idle">predefined</span></td></tr>`
+      : `<tr><td>${editing ? `<input data-tp-name="${i}" value="${esc(t.name)}">` : `<b>${esc(t.name)}</b>`}<div class="sub mono">${esc(t.id)}</div></td>
+          <td>${editing ? `<input data-tp-days="${i}" inputmode="numeric" value="${esc(t.days)}" style="max-width:90px">` : `${t.days} days`}</td>
+          <td>${editing ? `<input data-tp-cn="${i}" value="${esc(t.cn || "")}" placeholder="CN if the CSR has none">` : `<span class="mono">${esc(t.cn || "—")}</span>`}</td>
+          <td>${editing ? `<input data-tp-sans="${i}" value="${esc((t.sans || []).join(", "))}" placeholder="dns:host, uri:…">` : `<span class="mono sub">${esc((t.sans || []).join(", ") || "—")}</span>`}</td>
+          <td class="num">${editing ? `<button class="ghost sm" data-tp-del="${i}">Remove</button>` : ""}</td></tr>`;
+    return `<div class="card" style="margin-top:14px"><div class="title"><h2>Signing templates</h2><span class="faint">cert-templates.yaml</span></div>
+      <table class="tbl acc-tbl"><thead><tr><th>Template</th><th>Valid</th><th>CN fallback</th><th>SANs</th><th></th></tr></thead><tbody>
+      ${list.map(row).join("")}</tbody></table>
+      ${d.canManage ? `<div class="acc-add">${editing
+        ? `<button class="ghost sm" data-tp-add="1">Add a template</button><span class="sp"></span>
+           <button class="ghost sm" data-tp-cancel="1">Discard</button>
+           <button class="primary sm" data-tp-save="1" ${P.busy ? "disabled" : ""}>${P.busy === "templates" ? "Saving…" : "Save templates"}</button>`
+        : `<button class="ghost sm" data-tp-edit="1">Edit templates</button>`}</div>
+      <p class="muted acc-note">A template pre-fills issuing (Policy › Certificates and the device RADIUS tab): validity, an optional common name for CSRs without one, and extra SANs. The predefined ones always exist; custom templates live in <span class="mono">cert-templates.yaml</span>.</p>` : ""}</div>`;
+  }
+  /* issue from a CSR: optionally tied to an inventory device or endpoint (adds urn:icc:device:<id>) */
+  function csrCard(d) {
+    const f = P.form;
+    const can = d.canManage && d.configured;
+    if (!can) return "";
+    const devs = Object.entries(d.devices || {});
+    const tmplOpts = [`<option value="">No template</option>`,
+      ...d.templates.preset.map((t) => `<option value="${esc(t.id)}" ${f.template === t.id ? "selected" : ""}>${esc(t.name)} (predefined)</option>`),
+      ...d.templates.custom.map((t) => `<option value="${esc(t.id)}" ${f.template === t.id ? "selected" : ""}>${esc(t.name)}</option>`)];
+    return `<div class="card" style="margin-bottom:14px"><div class="title"><h2>Issue a certificate from a CSR</h2></div>
+      <form class="pki-form" data-pki-form="">
+        <textarea id="pki-csr" class="mono" rows="7" placeholder="-----BEGIN CERTIFICATE REQUEST-----">${esc(f.csr)}</textarea>
+        <div class="acc-add">
+          <input id="pki-device" list="pki-devs" placeholder="Inventory device or endpoint (optional)" value="${esc(f.device)}" style="max-width:260px">
+          <datalist id="pki-devs">${devs.map(([id, v]) => `<option value="${esc(id)}">${esc(v.name)}</option>`).join("")}</datalist>
+          <select id="pki-template">${tmplOpts.join("")}</select>
+          <input id="pki-days" inputmode="numeric" placeholder="Valid for ${d.certDays} days" value="${esc(f.days)}" style="max-width:170px">
+          <button class="primary sm" type="submit" ${P.busy ? "disabled" : ""}>${P.busy === "issue" ? "Issuing…" : "Sign the CSR"}</button></div>
+        <div class="faint acc-hint">Without a device the certificate carries only the CSR's names (and the template's); with one it is also bound to <span class="mono">urn:icc:device:&lt;id&gt;</span> so RADIUS recognises it.</div>
+      </form></div>`;
   }
   function certsView(d) {
     const q = P.q.toLowerCase();
     const rows = d.certs.filter((c) => (P.st === "all" || c.state === P.st || (P.st === "soon" && soon(c))) && (!q || [c.device, c.subject, c.serial, ...(c.sans || [])].join(" ").toLowerCase().includes(q)));
-    return `<div class="filters"><input type="search" id="pki-q" placeholder="Device, subject, serial…" value="${esc(P.q)}">
+    return csrCard(d) + `<div class="filters"><input type="search" id="pki-q" placeholder="Device, subject, serial…" value="${esc(P.q)}">
       <select id="pki-st">${[["all", "All"], ["active", "Active"], ["soon", "Expiring in 30 days"], ["revoked", "Revoked"], ["expired", "Expired"]].map(([v, l]) => `<option value="${v}" ${P.st === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <span class="sp"></span><span class="faint">${rows.length} of ${d.certs.length} · records in <span class="mono">${esc(d.dir)}</span></span></div>
       <div class="card">${certTable(rows, true)}</div>`;
   }
 
-  PAGES.policy = (p) => {
-    const v = ["rules", "nas", "log", "ca", "certs"].includes(p.v) ? p.v : "rules";
-    const tabs = `<div class="tabs">${[["rules", "RADIUS rules"], ["nas", "NAS clients"], ["log", "Logins"], ["ca", "Certificate authority"], ["certs", "Certificates"]].map(([t, l]) => `<a href="#/policy?v=${t}" class="${t === v ? "on" : ""}">${l}</a>`).join("")}</div>`;
-    if (!enabled()) return tabs + hero("Policy", "RADIUS policies and the certificate authority for EAP-TLS.", []) +
+  /* one Policy page body; the tabs bar comes from the menu group in app.js */
+  function policyBody(v) {
+    if (!enabled()) return hero("Policy", "RADIUS policies and the certificate authority for EAP-TLS.", []) +
       `<div class="card"><div class="empty">The certificate authority is not enabled. Create it with <span class="mono">scripts/icc_pki_init.sh</span> and set <span class="mono">pki.enabled</span> in the Helm values (docs/radius-pki.md).</div></div>`;
-    if (!P.data) { load(); return tabs + hero("Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
+    if (!P.data) { load(); return hero("Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
     const d = P.data, n = (s) => d.certs.filter((c) => c.state === s).length;
-    return tabs + hero("Policy", "RADIUS for EAP-TLS: who may log in and on which VLAN, the certificate authority, every device certificate and the revocation list.",
+    return hero("Policy", "RADIUS for EAP-TLS: who may log in and on which VLAN, the certificate authority, every device certificate and the revocation list.",
       [[n("active"), "active"], [d.certs.filter(soon).length, "expire in 30 days"], [n("revoked"), "revoked"]]) +
       (d.configured ? "" : '<div class="acc-err">The CA is reachable but ICC has no provisioner key: certificates cannot be issued or revoked (pki.provisionerSecret).</div>') +
       (d.canManage ? "" : '<div class="card pki-note">You can view certificates; issuing and revoking is limited to PKI administrators.</div>') +
       msgs() + (v === "certs" ? certsView(d) : v === "ca" ? caView(d) : window.ICCRadius.view(v));
-  };
+  }
+  window.policyPage = policyBody; // app.js's menu-group wrapper calls this for #/rules … #/certs
+  PAGES.policy = () => { location.replace("#/endpoints"); return ""; }; // older links to #/policy
 
   /* RADIUS tab on an inventory device */
   function itemTab(it) {
@@ -110,33 +161,50 @@
         <div class="seg"><a href="#" class="btn-seg ${f.mode === "csr" ? "on" : ""}" data-pki-mode="csr">Sign a CSR</a><a href="#" class="btn-seg ${f.mode === "keygen" ? "on" : ""}" data-pki-mode="keygen">Generate key + certificate</a></div>
         ${f.mode === "csr"
           ? `<textarea id="pki-csr" class="mono" rows="7" placeholder="-----BEGIN CERTIFICATE REQUEST-----">${esc(f.csr)}</textarea>
-             <div class="faint acc-hint">The certificate gets the CSR's names plus <span class="mono">urn:icc:device:${esc(it.id)}</span>, which ties it to this device.</div>`
+             <div class="acc-add"><select id="pki-template"><option value="">No template</option>${
+               [...d.templates.preset, ...d.templates.custom].map((t) => `<option value="${esc(t.id)}" ${f.template === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>
+               <input id="pki-days" inputmode="numeric" placeholder="Valid for ${d.certDays} days" value="${esc(f.days)}" style="max-width:180px"></div>
+             <div class="faint acc-hint">The certificate gets the CSR's names plus <span class="mono">urn:icc:device:${esc(it.id)}</span>, which ties it to this device; a template adds validity and SANs.</div>`
           : `<div class="acc-add"><input id="pki-dns" placeholder="DNS names (optional), e.g. ${esc(it.id)}.corp.lan" value="${esc(f.dns)}">
                <input id="pki-pw" type="password" autocomplete="new-password" placeholder="Password for the .p12 file (8+ characters)" value="${esc(f.pw)}"></div>
              <div class="faint acc-hint">For devices that cannot make their own key (printers, cameras). The key is created here, packed into a password-protected .p12 file for download and not kept by ICC.</div>`}
-        <div class="acc-add"><input id="pki-days" inputmode="numeric" placeholder="Valid for ${d.certDays} days" value="${esc(f.days)}" style="max-width:180px">
-          <button class="primary sm" type="submit" ${P.busy ? "disabled" : ""}>${P.busy === "issue" ? "Issuing…" : "Issue certificate"}</button></div></form>`;
-    return msgs() + `<div class="card"><div class="title"><h2>Certificates</h2><a href="#/policy?v=certs">All certificates</a></div>${certTable(rows, false)}</div>
+        <div class="acc-add"><button class="primary sm" type="submit" ${P.busy ? "disabled" : ""}>${P.busy === "issue" ? "Issuing…" : "Issue certificate"}</button></div></form>`;
+    return msgs() + `<div class="card"><div class="title"><h2>Certificates</h2><a href="#/certs">All certificates</a></div>${certTable(rows, false)}</div>
       <div class="card" style="margin-top:14px"><div class="title"><h2>Issue a machine certificate</h2></div>${form}</div>
       ${window.ICCRadius.itemCards(it)}`;
   }
 
   document.addEventListener("click", (e) => {
-    if (current !== "policy" && current !== "item") return;
+    if (!POLICY_ROUTES.includes(current) && current !== "item") return;
     const mode = e.target.closest("[data-pki-mode]"); if (mode) { e.preventDefault(); P.form.mode = mode.dataset.pkiMode; return rerender(); }
     const arm = e.target.closest("[data-pki-arm]"); if (arm) { e.preventDefault(); P.arm = arm.dataset.pkiArm; P.reason = "unspecified"; return rerender(); }
     if (e.target.closest("[data-pki-cancel]")) { e.preventDefault(); P.arm = ""; return rerender(); }
     const go = e.target.closest("[data-pki-go]"); if (go) { e.preventDefault(); return revoke(go.dataset.pkiGo); }
+    if (e.target.closest("[data-tp-edit]")) { P.tmpl = tmplRows(); return rerender(); }
+    if (e.target.closest("[data-tp-cancel]")) { P.tmpl = null; return rerender(); }
+    if (e.target.closest("[data-tp-add]")) { P.tmpl.push({ id: `tmpl-${P.tmpl.length + 1}`, name: "", days: 365, cn: "", sans: [] }); return rerender(); }
+    const tdel = e.target.closest("[data-tp-del]"); if (tdel) { P.tmpl.splice(+tdel.dataset.tpDel, 1); return rerender(); }
+    if (e.target.closest("[data-tp-save]")) return saveTemplates();
   });
   document.addEventListener("input", (e) => {
-    const m = { "pki-csr": "csr", "pki-dns": "dns", "pki-pw": "pw", "pki-days": "days" }[e.target.id]; if (m) P.form[m] = e.target.value;
+    const m = { "pki-csr": "csr", "pki-dns": "dns", "pki-pw": "pw", "pki-days": "days", "pki-device": "device" }[e.target.id]; if (m) P.form[m] = e.target.value;
+    if (!P.tmpl) return;
+    if (e.target.dataset.tpName !== undefined) P.tmpl[+e.target.dataset.tpName].name = e.target.value;
+    if (e.target.dataset.tpDays !== undefined) P.tmpl[+e.target.dataset.tpDays].days = e.target.value.replace(/[^0-9]/g, "");
+    if (e.target.dataset.tpCn !== undefined) P.tmpl[+e.target.dataset.tpCn].cn = e.target.value;
+    if (e.target.dataset.tpSans !== undefined) P.tmpl[+e.target.dataset.tpSans].sans = e.target.value.split(/[\s,]+/).filter(Boolean);
     if (e.target.id === "pki-q") { P.q = e.target.value; render(true); const q = $("#pki-q"); if (q && document.activeElement !== q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "pki-st") { P.st = e.target.value; rerender(); }
+    if (e.target.id === "pki-template") P.form.template = e.target.value;
     if (e.target.matches("[data-pki-reason]")) P.reason = e.target.value;
   });
-  document.addEventListener("submit", (e) => { const f = e.target.closest("[data-pki-form]"); if (!f) return; e.preventDefault(); issue(f.dataset.pkiForm); });
-  window.addEventListener("hashchange", () => { P.err = ""; P.note = ""; P.arm = ""; if (/^#\/(policy|item)/.test(location.hash) && enabled()) load(); });
+  document.addEventListener("submit", (e) => {
+    const f = e.target.closest("[data-pki-form]");
+    if (!f) return; e.preventDefault();
+    return issue(f.dataset.pkiForm || P.form.device || "");
+  });
+  window.addEventListener("hashchange", () => { P.err = ""; P.note = ""; P.arm = ""; if ((POLICY_ROUTES.some((r) => location.hash.startsWith(`#/${r}`)) || /^#\/item/.test(location.hash)) && enabled()) load(); });
   window.ICCPki = { load, itemTab, enabled };
 })();

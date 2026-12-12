@@ -5,7 +5,7 @@
 (() => {
   const R = (S.radius = { data: null, dev: {}, err: "", note: "", busy: "", loading: false, rules: null, edit: -1, nas: null, test: {}, testRes: null,
     lq: "", ld: "all", devForm: {} });
-  const rerender = () => { if (current === "policy" || current === "item") render(); };
+  const rerender = () => { if (POLICY_ROUTES.includes(current) || current === "item") render(); };
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const list = (s) => String(s || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
   const when = (iso) => (iso ? fmtDT(Date.parse(iso)) : "—");
@@ -146,11 +146,11 @@
           <select id="rd-pol" ${d.canManage ? "" : "disabled"}><option value="">Ordered rules (first match)</option>${d.policies.map((p) => `<option value="${esc(p.id)}" ${s.policy === p.id ? "selected" : ""}>Always: ${esc(p.name || p.id)}</option>`).join("")}</select>
           <input id="rd-vlan" inputmode="numeric" placeholder="VLAN override" value="${esc(s.vlan || "")}" style="max-width:150px" ${d.canManage ? "" : "disabled"}>
           ${d.canManage ? `<button class="primary sm" type="submit" ${R.busy ? "disabled" : ""}>${R.busy === "device" ? "Saving…" : "Save"}</button>` : ""}</form>
-        <p class="muted acc-note">${eff ? `Today: ${esc(eff.reason)}${Object.keys(eff.reply || {}).length ? ` (${esc(Object.entries(eff.reply).filter(([k]) => !k.startsWith("Tunnel-Type") && !k.startsWith("Tunnel-Medium")).map(([k, v]) => `${k.replace("Tunnel-Private-Group-Id", "VLAN")} ${v}`).join(", "))})` : ""}` : "Checking which rule applies…"} <a href="#/policy?v=rules">Rules</a></p></div>
-      ${d.nas ? `<div class="card" style="margin-top:14px"><div class="title"><h2>NAS client</h2><a href="#/policy?v=nas">NAS clients</a></div>
+        <p class="muted acc-note">${eff ? `Today: ${esc(eff.reason)}${Object.keys(eff.reply || {}).length ? ` (${esc(Object.entries(eff.reply).filter(([k]) => !k.startsWith("Tunnel-Type") && !k.startsWith("Tunnel-Medium")).map(([k, v]) => `${k.replace("Tunnel-Private-Group-Id", "VLAN")} ${v}`).join(", "))})` : ""}` : "Checking which rule applies…"} <a href="#/rules">Rules</a></p></div>
+      ${d.nas ? `<div class="card" style="margin-top:14px"><div class="title"><h2>NAS client</h2><a href="#/nas">NAS clients</a></div>
         <dl class="kv"><dt>Source</dt><dd class="mono">${esc(d.nas.ip)}</dd><dt>Secret name</dt><dd class="mono">${esc(d.nas.secret)}</dd></dl>
         <h3>Last requests through this device</h3>${evTable(d.nasEvents || [], ["device"])}</div>` : ""}
-      <div class="card" style="margin-top:14px"><div class="title"><h2>Last logins</h2><a href="#/policy?v=log">All logins</a></div>${evTable(d.events || [], [])}</div>`;
+      <div class="card" style="margin-top:14px"><div class="title"><h2>Last logins</h2><a href="#/log">All logins</a></div>${evTable(d.events || [], [])}</div>`;
   }
   async function saveDevice(id) {
     R.busy = "device"; R.err = ""; rerender();
@@ -211,7 +211,7 @@
   });
   window.addEventListener("hashchange", () => {
     R.err = ""; R.note = "";
-    if (/^#\/policy/.test(location.hash)) load();
+    if (/^#\/(policy|endpoints|netdev|rules|nas|log|ca|certs)/.test(location.hash)) load();
     if (/^#\/item/.test(location.hash)) { R.dev = {}; R.devForm = {}; R.test = {}; R.testRes = null; }
   });
   window.ICCRadius = { view, itemCards, load };

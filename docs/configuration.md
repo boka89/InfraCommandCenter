@@ -94,7 +94,7 @@ ICC side (the Helm chart sets these when `radius.enabled`):
 | `ICC_RADIUS_AGENT_TOKEN`, `ICC_RADIUS_AGENT_TOKEN_FILE` | Shared token of ICC and the RADIUS agents (bundle, login events, server certificates). Without it the internal `/sd/radius/*` endpoints answer 503 |
 | `ICC_RADIUS_SERVER_NAME` | Name in the RADIUS servers' certificate (clients pin it), e.g. `radius.example.com` |
 | `ICC_RADIUS_SERVER_CERT_DAYS` | `90` (default): validity of the RADIUS server certificates; agents renew at 2/3 |
-| `ICC_RADIUS_FILE`, `ICC_RADIUS_DEVICES_FILE`, `ICC_ENDPOINTS_FILE` | Repo-relative paths if `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml` live elsewhere |
+| `ICC_RADIUS_FILE`, `ICC_RADIUS_DEVICES_FILE`, `ICC_ENDPOINTS_FILE`, `ICC_NETGROUPS_FILE`, `ICC_CERT_TEMPLATES_FILE` | Repo-relative paths if `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml`, `netgroups.yaml`, `cert-templates.yaml` live elsewhere |
 
 Agent side (`python3 /app/api/icc_radius_agent.py`, the sidecar of each FreeRADIUS pod):
 
