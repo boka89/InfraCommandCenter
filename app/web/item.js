@@ -175,8 +175,23 @@
       ${!d || d.loading ? '<div class="faint">loading…</div>' : d.error ? `<div class="empty">${esc(d.error)}</div>` : `<article class="dcontent ic-doc">${d.html}</article>`}</div>`;
   }
 
+  function endpointPage(p, it) {  /* BYOD endpoint (endpoints.js): details + certificates/RADIUS */
+    const tab = p.t === "radius" ? "radius" : "details";
+    const tabs = [["details", "Details"], ["radius", "Certificates &amp; RADIUS"]];
+    return `<div class="crumbs"><a href="#/endpoints">Inventory › Endpoints</a></div>
+      <div class="ic-head">${dot(it.status === "enrolled" ? "up" : "unknown", it.status)}<h1>${esc(it.name)}</h1>${it.site ? sitePill(it.site) : ""}<span class="pill">endpoint</span>
+        <span class="pill ${it.status === "enrolled" ? "ok" : "idle"}">${it.status === "enrolled" ? "enrolled" : "waiting"}</span></div>
+      <div class="tabs">${tabs.map(([t, l]) => `<a href="#/item?id=${encodeURIComponent(it.id)}${t === "details" ? "" : `&t=${t}`}" class="${t === tab ? "on" : ""}">${l}</a>`).join("")}</div>
+      ${tab === "radius" && window.ICCPki ? window.ICCPki.itemTab(it) : window.ICCEndpoints.details(it)}`;
+  }
+
   PAGES.item = (p) => {
     const { it, node } = find(p.id || "");
+    if (!it && window.ICCEndpoints && (ICC().features || {}).endpoints) {
+      const ep = window.ICCEndpoints.get(p.id || "");
+      if (ep === undefined) return '<div class="card"><div class="empty">Loading…</div></div>';
+      if (ep) return endpointPage(p, ep);
+    }
     if (!it) return `<div class="card"><div class="empty">No inventory item <code>${esc(p.id || "")}</code>. <a href="#/devices">Back to the inventory</a></div></div>`;
     const st = node ? nodeStatus(it) : svcStatus(it), al = itemAlarms(it.id), lv = levelOf(al), ch = itemChanges(it).length;
     const radius = !!(node && window.ICCPki && window.ICCPki.enabled());

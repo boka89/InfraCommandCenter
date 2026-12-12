@@ -1,6 +1,6 @@
 # RADIUS and PKI (EAP-TLS)
 
-> **Status: in development.** Ready: the certificate authority (device certificates issued and revoked from ICC, public CRL) and the RADIUS servers (FreeRADIUS, two pods, EAP-TLS with rules, VLAN assignment and a login log). Next: a self-service onboarding page for endpoints (Windows, macOS, iOS/iPadOS, Android) without MDM. The plan is in the [roadmap](../ROADMAP.md).
+> **Status: in development.** Ready: the certificate authority (device certificates issued and revoked from ICC, public CRL), the RADIUS servers (FreeRADIUS, two pods, EAP-TLS with rules, VLAN assignment and a login log) and self-service onboarding of BYOD endpoints (iPhone, iPad, Mac, Windows, Android, Linux) without an MDM. The plan is in the [roadmap](../ROADMAP.md).
 
 Devices on the network get a machine certificate from ICC's certificate authority and authenticate with it on switch ports and Wi-Fi (802.1X, EAP-TLS). There is no separate RADIUS inventory: every device in `inventory.yaml` has a **RADIUS** tab, and the **Policy** menu holds the rules, the NAS clients, the login log, the CA and all certificates.
 
@@ -138,6 +138,57 @@ This runs one RADIUS server on the ICC host (UDP 1812/1813). For the second one,
 - **Clients**: trust the ICC root (`/pki/root.crt`) for the Wi-Fi / 802.1X profile and pin the server name (`radius.serverName`). Without the pin, a rogue access point with any certificate from a public CA could pose as your RADIUS server.
 - **Identity**: any outer identity works; the certificate identifies the device.
 
+## Onboarding endpoints (BYOD, no MDM)
+
+Phones, tablets and laptops that are not in `inventory.yaml` are **endpoints** (Inventory › Endpoints). Small businesses rarely have an MDM, so the owner enrolls the device: an administrator adds the endpoint (name, owner, system) and gets a **one-time link** with a QR code. The owner opens it on the device, at `<public url>/onboard/`, without signing in, and gets what that system installs on its own:
+
+| System | What the page hands out | Key made on |
+|---|---|---|
+| iPhone, iPad | Configuration profile (`.mobileconfig`): root and intermediate CA, a **SCEP** payload, the Wi-Fi network (EAP-TLS, server name pinned). Install in Safari, then Settings › Profile Downloaded | the device (SCEP) |
+| Mac | The same profile, system scope, plus wired 802.1X when switched on | the device (SCEP) |
+| Windows | A PowerShell script: trusts the CA, makes the key in the TPM (software key store if there is none), posts the request with the link's token, installs the machine certificate and adds the Wi-Fi (and wired) profile for machine authentication. Run with right-click › Run with PowerShell | the device |
+| Android, Linux, other | A PKCS#12 file (key, certificate, CA chain; 3DES so older phones import it) with a one-time password shown on the page, plus the exact Wi-Fi values (EAP-TLS, CA, domain, identity) | ICC (not kept) |
+
+Without SCEP set up, the Apple profile carries a PKCS#12 made by ICC instead (works the same; the key is not created on the device).
+
+Every endpoint gets a **machine certificate**: CN = the endpoint id, `urn:icc:device:<id>`, client auth only. RADIUS sees it as a device of type `endpoint`, so rules can match `types: [endpoint]` (for example a BYOD VLAN). The endpoint's page (Inventory › Endpoints › name) has its certificates and RADIUS settings like any device.
+
+**Links.** A link works once and expires after `linkDays` (default 7). ICC stores only a hash of it (on `/data/onboard.json`, never in Git) and shows it once: if it gets lost, make a new one. *New link* on an enrolled endpoint re-enrolls it (new phone, expiring certificate); once the new certificate is issued, the older one is revoked as `superseded`. *Remove* revokes the endpoint's certificates (`cessationOfOperation`) and deletes it. Downloads are single-use tickets valid 5 minutes, so the link's token never appears in a URL that nginx logs.
+
+**Settings** (Endpoints page, saved in `radius.yaml` under `onboarding:`): SSID, hidden network, wired 802.1X (Mac, Windows), link validity, certificate validity, a note shown on the page (who to call).
+
+**Records.** `endpoints.yaml` in the config repository holds `{id, name, owner, platform, site, status, createdAt, createdBy, enrolledAt, enrolledVia}`; enrollments are committed by "Onboarding via ICC" together with the certificate record.
+
+### SCEP for Apple devices
+
+step-ca serves SCEP on the provisioner `icc-scep`; nginx publishes it at `<public url>/scep/icc-scep`. step-ca asks ICC about every enrollment through two webhooks on ICC's internal HTTPS listener (port 8444; its certificate comes from the CA, renewed automatically):
+
+- **challenge**: is the SCEP challenge one ICC handed out in a profile, for a link that is still open? ICC answers with the endpoint id, and the CA template takes the certificate's name from that answer, never from the device's request.
+- **notify**: the issued certificate. ICC records it and closes the link, but only if it chains to the CA, names an endpoint whose enrollment is under way and is not on record yet (step-ca cannot sign webhook calls in a plain `ca.json`, so ICC checks content, not the caller). Keep port 8444 cluster-internal.
+
+New PKI: add `--webhook-url` when you create it:
+
+```sh
+scripts/icc_pki_init.sh --name "ACME" --dns icc-ca.icc.svc.cluster.local --public-url https://icc.example.com \
+  --webhook-url https://icc-sd.icc.svc.cluster.local:8444
+```
+
+Existing PKI: `scripts/icc_pki_init.sh --add-scep ./ca.json --webhook-url https://icc-sd.icc.svc.cluster.local:8444 --public-url https://icc.example.com` writes `ca.json.new` with the provisioner; put it into the CA Secret as `ca.json` and restart step-ca. Then:
+
+```yaml
+# values.yaml
+onboarding:
+  scep: true          # ICC_PKI_SCEP_PROVISIONER=icc-scep, webhook listener on <release>-sd:8444
+```
+
+Compose: `--webhook-url https://icc:8444`, and in `.env` `ICC_PKI_SCEP_PROVISIONER=icc-scep` and `ICC_ONBOARD_WEBHOOK_HOST=icc`.
+
+### Notes per system
+
+- **iOS / iPadOS**: Safari only (other browsers cannot install profiles). The profile is not signed, so iOS shows "Unverified"; the root SHA-256 on the page lets the owner compare.
+- **Windows**: needs administrator rights (machine certificate). If execution policy blocks the script, the page shows the `powershell -ExecutionPolicy Bypass -File …` line. Windows tells the RADIUS server name and the root by thumbprint in the profile, so it does not prompt.
+- **Android**: Settings › Security › Encryption & credentials › Install a certificate › Wi-Fi certificate, then the Wi-Fi values from the page (Android 11+ requires the domain field: it is the RADIUS server name).
+
 ## Public endpoints
 
 Served by nginx without a session (they are written into the certificates):
@@ -147,6 +198,9 @@ Served by nginx without a session (they are written into the certificates):
 | `/pki/root.crt` | Root CA (PEM) |
 | `/pki/intermediate.crt` | Intermediate CA (PEM) |
 | `/pki/intermediate.crl` | Current CRL (DER), refreshed every 30 minutes and after each revocation; the last good copy is kept on `/data/pki` when the CA is down |
+| `/onboard/` | The onboarding page; it works only with a valid link token |
+| `/papi/onboard/info\|apple\|windows\|csr\|p12`, `/papi/onboard/dl/<ticket>` | The page's API (`POST {token, ...}`); 20 wrong tokens per 10 minutes block the address for a while |
+| `/scep/icc-scep` | step-ca's SCEP endpoint (only with `onboarding.scep`) |
 
 The internal port (8081, cluster-only) also serves `/sd/pki/intermediate.crl` and, for the RADIUS agents with their bearer token, `/sd/radius/bundle`, `/sd/radius/events` and `/sd/radius/server-cert`.
 
@@ -163,5 +217,10 @@ The internal port (8081, cluster-only) also serves `/sd/pki/intermediate.crl` an
 | `POST /papi/radius/save` | `{section: "policies" \| "nasClients" \| "defaults", value}` (whole section, validated; a rule pinned on a device cannot be deleted) |
 | `POST /papi/radius/device` | `{device, enabled, policy, vlan}` |
 | `POST /papi/radius/test` | `{device, nas, ssid}` → the decision for a valid certificate of that device |
+| `GET /papi/endpoints` | Endpoints with link state and certificate summary, onboarding settings, whether SCEP is on |
+| `POST /papi/endpoints/create` | `{name, owner, platform: ios\|macos\|windows\|android\|other, site, id?}` → endpoint + link (shown once) |
+| `POST /papi/endpoints/link` | `{id}` → a new link (the old one stops working); `{id, revoke: true}` cancels the link |
+| `POST /papi/endpoints/delete` | `{id, confirm: true}`: revokes its certificates, removes it and its RADIUS settings |
+| `POST /papi/endpoints/settings` | `{value: {ssid, hidden, wired, linkDays, certDays, help}}` |
 
 Writes need the `X-ICC: 1` header like every other write. Issuing, revoking and changing RADIUS settings are limited to `pki.admins` when that list is set.

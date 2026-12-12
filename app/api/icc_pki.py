@@ -310,8 +310,10 @@ def step_sans(sans):
     return [s.split(":", 1)[1] for s in sans]
 
 
-def keygen(cn, sans, password, days):
-    """new RSA-2048 key + CSR, signed by the CA -> (certificate PEM, PKCS#12 bytes). The key never touches the config repo."""
+def keygen(cn, sans, password, days, legacy=False):
+    """new RSA-2048 key + CSR, signed by the CA -> (certificate PEM, PKCS#12 bytes). The key never touches the config repo.
+    legacy: 3DES/SHA-1 PKCS#12 encryption, which every phone and OS imports (Android before 12 and older Apple systems
+    reject the AES/PBKDF2 default of OpenSSL 3)."""
     with tempfile.TemporaryDirectory() as d:
         key, csr, crt, p12, pw = (os.path.join(d, n) for n in ("k.pem", "r.csr", "c.pem", "o.p12", "pw"))
         ext = ",".join({"dns": "DNS", "ip": "IP", "email": "email", "uri": "URI"}[s.split(":", 1)[0]] + ":" + s.split(":", 1)[1] for s in sans)
@@ -322,9 +324,11 @@ def keygen(cn, sans, password, days):
             f.write(pem)
         with open(pw, "w") as f:
             f.write(password)
-        chain = cached("intermediate.crt")
+        chain = cached("intermediate.crt").strip() + b"\n" + (public_file("root.crt")[0].strip() + b"\n" if legacy else b"")  # phones install the root from the file
         args = ["pkcs12", "-export", "-inkey", key, "-in", crt, "-out", p12, "-name", cn, "-passout", "file:" + pw]
-        if chain:
+        if legacy:
+            args += ["-certpbe", "PBE-SHA1-3DES", "-keypbe", "PBE-SHA1-3DES", "-macalg", "sha1"]
+        if chain.strip():
             cf = os.path.join(d, "chain.pem")
             open(cf, "wb").write(chain)
             args += ["-certfile", cf]

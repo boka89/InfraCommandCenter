@@ -66,6 +66,7 @@ python3 tests/repo_sync_test.py     # background Git sync, local reads, remote d
 python3 tests/access_sync_test.py   # hermes_access_sync.py
 python3 tests/pki_test.py           # PKI against a fake step-ca (needs the openssl CLI)
 python3 tests/radius_test.py        # RADIUS; real EAP-TLS logins when freeradius, freeradius-rest and eapoltest are installed
+python3 tests/onboard_test.py       # endpoints + onboarding; real SCEP enrollment when step, step-ca and scepclient are on PATH
 helm lint charts/infra-command-center
 helm template t charts/infra-command-center --set ingress.enabled=true --set ai.deploy.enabled=true \
   --set vaultwarden.enabled=true --set "auth.providers={local,ldap,oidc}" --set auth.oidc.existingSecret=o > /dev/null

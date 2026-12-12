@@ -732,13 +732,14 @@ PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
 PAGES.config = () => (window.configPage ? window.configPage() : "");
 PAGES.networks = () => (window.networksPage ? window.networksPage() : "");
 PAGES.activity = (p) => (window.activityPage ? window.activityPage(p) : "");
+PAGES.endpoints = (p) => (window.endpointsPage ? window.endpointsPage(p) : "");
 /* menu groups: Overview = overview/alarms, Design = sites/config, Inventory = what exists + how it is doing (devices, services,
    kubernetes, topology, networks, dashboards; one page per item at #/item), Changelog = changes/admin activity */
 PAGES.devices = PAGES.inventory;
 const GROUPS = {
   overview: [["overview", "Overview"], ["alarms", "Alarms"]],
   design: [["sites", "Sites"], ["config", "Config"]],
-  inventory: [["devices", "Devices"], ["services", "Services"], ["k8s", "Kubernetes"], ["topology", "Topology"], ["networks", "Networks"], ["monitoring", "Dashboards"]],
+  inventory: [["devices", "Devices"], ["endpoints", "Endpoints"], ["services", "Services"], ["k8s", "Kubernetes"], ["topology", "Topology"], ["networks", "Networks"], ["monitoring", "Dashboards"]],
   changelog: [["changelog", "Changes"], ["activity", "Admin activity"]],
 };
 const GROUP_OF = { item: "inventory" }; for (const [g, tabs] of Object.entries(GROUPS)) for (const [r] of tabs) GROUP_OF[r] = g;
@@ -864,7 +865,7 @@ async function boot() {
   await Promise.allSettled([loadMetrics(), loadDocs()]);
   render();
   setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden
-    && !(["access", "policy", "item"].includes(current) && document.activeElement?.closest?.("#app form, #app .filters"))) render(); }, 30000);
+    && !(["access", "policy", "item", "endpoints"].includes(current) && document.activeElement?.closest?.("#app form, #app .filters"))) render(); }, 30000);
   setInterval(async () => { await loadDocs(); }, 10 * 60000);
 }
 boot();

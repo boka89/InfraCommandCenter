@@ -21,6 +21,7 @@ import yaml
 
 import icc_docs
 import icc_ipam
+import icc_onboard
 import icc_pki
 import icc_radius
 import icc_radius_policy
@@ -546,7 +547,7 @@ def inventory():
                  "integrated": docs().enabled(), "path": docs().rel, "url_web": web_url(docs().rel, tree=True)},
         "grafana": GRAFANA_URL or (cfg.get("links") or {}).get("grafana", ""),
         "features": {"metrics": bool(METRICS_URL), "hermes": bool(HERMES), "docsSearch": bool(DOCS_URL), "docs": docs().enabled(), "auth": PROVIDERS,
-                     "pki": icc_pki.enabled(), "radius": icc_radius.enabled()},
+                     "pki": icc_pki.enabled(), "radius": icc_radius.enabled(), "endpoints": icc_pki.enabled()},
         "repo": {"web": git_web(), "branch": BRANCH, "path": CPATH, "remote": bool(REPO),
                  "files": {n: {"path": rp(n), "url": web_url(rp(n))} for n in ("icc.yaml", "inventory.yaml", "structure.yaml", "planner.md", "changelog.md")},
                  "settings": rp("settings")},
@@ -1026,8 +1027,13 @@ def pki_issue(sess, b):
     return out
 
 
-def pki_revoke(sess, b):
-    _pki_guard(sess)
+def pki_revoke(sess, b, system=False):
+    """system: ICC itself (onboarding supersedes an endpoint's older certificate), no administrator check"""
+    if system:
+        if not icc_pki.configured():
+            raise ValueError("The certificate authority is not configured.")
+    else:
+        _pki_guard(sess)
     if b.get("confirm") is not True:
         raise ValueError("Confirm the revocation.")
     reason = str(b.get("reason") or "unspecified")
@@ -1215,6 +1221,253 @@ def radius_server_cert(b):
     _pki_commit(RADIUS_SYSTEM, rec, f"server certificate {info['serial']} for RADIUS agent {agent} ({name}, until {info['notAfter'][:10]})")
     chain = icc_pki.cached("intermediate.crt").decode()
     return {"pem": pem, "chain": [chain] if chain else [], "notAfter": info["notAfter"], "serial": info["serial"]}
+
+
+# ------------------------------------------------------------------ endpoints + self-service onboarding (BYOD, see icc_onboard.py)
+ONBOARD_SYSTEM = {"u": "onboarding", "n": "Onboarding"}
+
+
+def onboard_cfg():
+    return icc_onboard.settings(load_yaml("radius.yaml"))
+
+
+def _endpoints_raw():
+    raw = load_yaml("endpoints.yaml")
+    raw = raw if isinstance(raw, dict) else {}
+    raw["endpoints"] = [x for x in (raw.get("endpoints") or []) if isinstance(x, dict) and x.get("id")]
+    return raw
+
+
+def _endpoints_write(sess, raw, what, extra=()):
+    os.makedirs(os.path.dirname(fp("endpoints.yaml")) or ".", exist_ok=True)
+    with open(fp("endpoints.yaml"), "w", encoding="utf-8") as fh:
+        fh.write(icc_onboard.HEAD + yaml.safe_dump({"endpoints": raw["endpoints"]}, sort_keys=False, allow_unicode=True, width=200))
+    changelog_add(sess, f"Endpoints: {what} (via ICC).")
+    return commit_push(sess, f"endpoints: {what} (by {sess['u']} via ICC)", [rp("endpoints.yaml"), rp("changelog.md"), *extra])
+
+
+def onboard_url(token):
+    return (PUBLIC_URL or "") + "/onboard/#" + token
+
+
+def _manage_guard(sess):
+    if not icc_pki.can_manage(sess["u"]):
+        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can manage endpoints.")
+
+
+def endpoints_view(sess):
+    certs = pki_records()
+    out = []
+    for e in endpoints():
+        cs = [c for c in certs if c.get("device") == e["id"]]
+        act = [c for c in cs if c["state"] == "active"]
+        out.append({**{k: e.get(k, "") for k in ("id", "name", "owner", "platform", "site", "status", "createdAt", "createdBy", "enrolledAt", "enrolledVia")},
+                    "link": icc_onboard.link_state(e["id"]), "certs": len(cs), "activeCerts": len(act),
+                    "notAfter": max((c.get("notAfter") or "" for c in act), default="")})
+    return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
+            "scep": icc_onboard.scep_enabled(), "settings": onboard_cfg(), "platforms": icc_onboard.PLATFORMS,
+            "serverName": icc_radius.SERVER_NAME, "file": rp("endpoints.yaml"), "endpoints": out,
+            "sites": [s.get("id") for s in inventory().get("sites") or [] if s.get("id")]}
+
+
+def endpoint_create(sess, b):
+    _manage_guard(sess)
+    if not icc_pki.configured():
+        raise ValueError("The certificate authority is not configured, endpoints cannot get certificates yet.")
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = _endpoints_raw()
+            ep = icc_onboard.validate_endpoint(b, set(radius_devices()))
+            ep.update(status="pending", createdAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), createdBy=sess["u"])
+            raw["endpoints"].append(ep)
+            if _endpoints_write(sess, raw, f"added {ep['id']} ({ep['name']}{', ' + ep['owner'] if ep['owner'] else ''}, {ep['platform']})"):
+                cfg = onboard_cfg()
+                tok = icc_onboard.new_link(ep["id"], cfg["linkDays"], sess["u"])
+                log("endpoint added", ep["id"], "by", sess["u"])
+                return {"endpoint": ep, "link": onboard_url(tok), "expiresDays": cfg["linkDays"], "view": endpoints_view(sess)}
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def endpoint_link(sess, b):
+    _manage_guard(sess)
+    eid = str(b.get("id") or "")
+    with git_lock:
+        repo_sync()
+        if eid not in {e["id"] for e in endpoints()}:
+            raise LookupError("No such endpoint.")
+    cfg = onboard_cfg()
+    if b.get("revoke") is True:
+        icc_onboard.drop_link(eid)
+        return {"view": endpoints_view(sess)}
+    tok = icc_onboard.new_link(eid, cfg["linkDays"], sess["u"])
+    log("endpoint link", eid, "by", sess["u"])
+    return {"link": onboard_url(tok), "expiresDays": cfg["linkDays"], "view": endpoints_view(sess)}
+
+
+def endpoint_delete(sess, b):
+    """remove an endpoint: revoke its active certificates, drop its link and its RADIUS settings"""
+    _manage_guard(sess)
+    if b.get("confirm") is not True:
+        raise ValueError("Confirm the removal.")
+    eid = str(b.get("id") or "")
+    with git_lock:
+        repo_sync(force=True)
+        if eid not in {e["id"] for e in endpoints()}:
+            raise LookupError("No such endpoint.")
+        active = [c for c in pki_records() if c.get("device") == eid and c["state"] == "active"]
+    for c in active:
+        pki_revoke(sess, {"serial": c["serial"], "reason": "cessationOfOperation", "confirm": True})
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = _endpoints_raw()
+            raw["endpoints"] = [e for e in raw["endpoints"] if e.get("id") != eid]
+            extra = []
+            rd = load_yaml("radius-devices.yaml")
+            if isinstance(rd, dict) and isinstance(rd.get("devices"), dict) and eid in rd["devices"]:
+                rd["devices"].pop(eid)
+                with open(fp("radius-devices.yaml"), "w", encoding="utf-8") as fh:
+                    fh.write(icc_radius.DEV_HEAD + yaml.safe_dump(rd, sort_keys=False, allow_unicode=True, width=200))
+                extra.append(rp("radius-devices.yaml"))
+            if _endpoints_write(sess, raw, f"removed {eid}" + (f", revoked {len(active)} certificate(s)" if active else ""), extra):
+                icc_onboard.drop_link(eid)
+                log("endpoint removed", eid, "by", sess["u"])
+                return {"view": endpoints_view(sess)}
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def onboard_settings_save(sess, b):
+    _manage_guard(sess)
+    val = icc_onboard.validate_settings(b.get("value"))
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = load_yaml("radius.yaml")
+            raw = raw if isinstance(raw, dict) else {}
+            raw["onboarding"] = val
+            os.makedirs(os.path.dirname(fp("radius.yaml")) or ".", exist_ok=True)
+            if _radius_write(sess, "radius.yaml", icc_radius.HEAD, raw, f"onboarding: SSID {val['ssid'] or '(none)'}, wired {'on' if val['wired'] else 'off'}, links {val['linkDays']} d"):
+                return endpoints_view(sess)
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def onboard_record(eid, pem, via):
+    """a certificate for an endpoint was issued (SCEP notify, Windows CSR, PKCS#12): record it, mark the endpoint enrolled,
+    close the link and revoke the endpoint's older certificates (superseded)."""
+    info = icc_pki.cert_info(pem)
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = _endpoints_raw()
+            ep = next((e for e in raw["endpoints"] if e["id"] == eid), None)
+            if not ep:
+                raise LookupError("endpoint gone")
+            older = [c for c in pki_records() if c.get("device") == eid and c["state"] == "active" and c["serial"] != info["serial"]]
+            rec = icc_pki.record(info, pem, eid, via, f"onboarding:{ep.get('owner') or eid}")
+            path = rp(f"{PKI_DIR}/{rec['serial']}.yaml")
+            os.makedirs(os.path.dirname(os.path.join(REPO_DIR, path)), exist_ok=True)
+            with open(os.path.join(REPO_DIR, path), "w", encoding="utf-8") as fh:
+                fh.write("# Issued by the ICC certificate authority (self-service onboarding). Public data only: no private keys.\n"
+                         + yaml.safe_dump(rec, sort_keys=False, allow_unicode=True, width=200))
+            ep.update(status="enrolled", enrolledAt=rec["issuedAt"], enrolledVia=via)
+            if _endpoints_write(ONBOARD_SYSTEM, raw, f"{eid} enrolled ({via}), certificate {info['serial']} until {info['notAfter'][:10]}", [path]):
+                break
+    else:
+        raise RuntimeError("Git push failed twice; the certificate exists in the CA but its record was not saved.")
+    icc_onboard.consume(eid)
+    log("endpoint enrolled", eid, via, info["serial"])
+    for c in older:
+        try:
+            pki_revoke(ONBOARD_SYSTEM, {"serial": c["serial"], "reason": "superseded", "confirm": True}, system=True)
+        except Exception as ex:  # noqa: BLE001
+            log("onboarding: revoking superseded", c["serial"], "failed:", ex)
+    return rec
+
+
+def onboard_scep_notify(pem):
+    """step-ca NOTIFYING webhook: the SCEP certificate. Accepted only when it chains to our CA, names an endpoint whose
+    SCEP enrollment is under way and is not on record yet (the webhook call itself is not authenticated)."""
+    info = icc_pki.cert_info(pem)
+    eid = next((s[len("uri:urn:icc:device:"):] for s in info["sans"] if s.startswith("uri:urn:icc:device:")), "")
+    if not eid or not icc_onboard.scep_pending(eid) or not icc_onboard.verify_chain(pem):
+        log("onboarding webhook: ignored certificate", info["serial"], eid or "(no endpoint)")
+        return
+    with git_lock:
+        repo_sync()
+        if any(c["serial"] == info["serial"] for c in pki_records()):
+            return
+    onboard_record(eid, pem, "scep")
+
+
+def _onboard_ep(token):
+    eid = icc_onboard.lookup(token)
+    if not eid:
+        return None, None
+    with git_lock:
+        repo_sync()
+        ep = next((e for e in endpoints() if e.get("id") == eid), None)
+    return eid, ep
+
+
+def _ca_pems():
+    root = icc_pki.public_file("root.crt")[0].decode()
+    inter = icc_pki.cached("intermediate.crt").decode()
+    if not root or not inter:
+        raise RuntimeError("The certificate authority has not answered yet, try again in a minute.")
+    return root, inter
+
+
+def onboard_public(action, b):
+    """the public onboarding page (no session; the link's token is the credential)"""
+    eid, ep = _onboard_ep(str(b.get("token") or ""))
+    if not ep:
+        raise LookupError("This onboarding link is not valid any more (used, expired or replaced). Ask your administrator for a new one.")
+    cfg, org = onboard_cfg(), instance_name()
+    st = icc_onboard.link_state(eid)
+    if action == "info":
+        root = icc_pki.public_file("root.crt")[0]
+        return {"endpoint": {k: ep.get(k, "") for k in ("id", "name", "owner", "platform")}, "org": org, "ssid": cfg["ssid"], "hidden": cfg["hidden"],
+                "wired": cfg["wired"], "help": cfg["help"], "serverName": icc_radius.SERVER_NAME, "expires": st.get("expires", ""),
+                "scep": icc_onboard.scep_enabled(), "scepStarted": st.get("scepStarted", False), "platforms": icc_onboard.PLATFORMS,
+                "rootSha256": icc_onboard.thumb(root.decode(), "sha256") if root else "", "certDays": cfg["certDays"]}
+    if not icc_pki.configured():
+        raise RuntimeError("The certificate authority is not configured.")
+    root, inter = _ca_pems()
+    server = icc_radius.SERVER_NAME or "radius"
+    if action == "apple":
+        plat = "macos" if b.get("platform") == "macos" else "ios"
+        epp = dict(ep, platform=plat)
+        if icc_onboard.scep_enabled():
+            ch = icc_onboard.add_challenge(eid)
+            prof = icc_onboard.apple_profile(epp, cfg, server, root, inter, org, PUBLIC_URL, scep_url=(PUBLIC_URL or "") + "/scep/" + icc_onboard.SCEP_PROVISIONER,
+                                             challenge=ch)
+            via = None
+        else:
+            pw = icc_onboard.password()
+            pem, p12 = icc_pki.keygen(eid, icc_onboard.endpoint_sans(eid), pw, cfg["certDays"], legacy=True)
+            onboard_record(eid, pem, "profile-p12")
+            prof = icc_onboard.apple_profile(epp, cfg, server, root, inter, org, PUBLIC_URL, p12=p12, p12_password=pw)
+            via = "profile-p12"
+        t = icc_onboard.ticket(f"{eid}.mobileconfig", "application/x-apple-aspen-config", prof)
+        return {"url": "/papi/onboard/dl/" + t, "enrolled": bool(via)}
+    if action == "windows":
+        script = icc_onboard.windows_script(ep, cfg, server, root, inter, org, PUBLIC_URL or "", str(b.get("token")), st.get("expires", "")[:10])
+        t = icc_onboard.ticket(f"onboard-{eid}.ps1", "application/octet-stream", script.replace("\n", "\r\n").encode("utf-8-sig"))
+        return {"url": "/papi/onboard/dl/" + t}
+    if action == "csr":
+        csr = icc_onboard.csr_for_endpoint(eid, str(b.get("csr") or "").strip())
+        pem = icc_pki.sign(csr, eid, icc_pki.step_sans(icc_onboard.endpoint_sans(eid)), cfg["certDays"])
+        onboard_record(eid, pem, "windows-csr")
+        return {"pem": pem, "chain": [inter], "root": root}
+    if action == "p12":
+        pw = icc_onboard.password()
+        pem, p12 = icc_pki.keygen(eid, icc_onboard.endpoint_sans(eid), pw, cfg["certDays"], legacy=True)
+        onboard_record(eid, pem, "p12")
+        t = icc_onboard.ticket(f"{eid}.p12", "application/x-pkcs12", p12)
+        return {"url": "/papi/onboard/dl/" + t, "password": pw, "identity": eid, "serverName": server, "ssid": cfg["ssid"],
+                "rootUrl": "/pki/root.crt"}
+    raise ValueError("action")
 
 
 # ------------------------------------------------------------------ config files + history (read-only in the UI)
@@ -2190,6 +2443,13 @@ class H(BaseHTTPRequestHandler):
                 if self.headers.get("If-None-Match") == etag:
                     return self.send_raw(304, b"", "application/json", {"ETag": etag})
                 return self.send_raw(200, json.dumps(bundle).encode(), "application/json", {"ETag": etag, "Cache-Control": "no-store"})
+            md = re.fullmatch(r"/papi/onboard/dl/([A-Za-z0-9_-]{20,64})", p)
+            if md:  # onboarding downloads: single-use ticket from a POST /papi/onboard/<action> (no session)
+                got = icc_onboard.redeem(md.group(1))
+                if not got:
+                    return self.send(404, {"error": "This download has expired. Go back to the onboarding page and try again."})
+                name, ctype, data = got
+                return self.send_raw(200, data, ctype, {"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="{name}"'})
             mp = re.fullmatch(r"/papi/pki/public/(root\.crt|intermediate\.crt|intermediate\.crl)", p)
             if mp:  # nginx serves these as /pki/<name> without a session (CRL distribution point, issuer URL)
                 data, ctype = icc_pki.public_file(mp.group(1))
@@ -2248,6 +2508,10 @@ class H(BaseHTTPRequestHandler):
                 with git_lock:
                     repo_sync()
                     return self.send(200, pki_view(s, (qs.get("device") or [""])[0]))
+            if p == "/papi/endpoints":
+                with git_lock:
+                    repo_sync()
+                    return self.send(200, endpoints_view(s))
             if p == "/papi/radius":
                 with git_lock:
                     repo_sync()
@@ -2529,6 +2793,20 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {"error": str(ex)})
                 except RuntimeError as ex:
                     return self.send(502, {"error": str(ex)})
+            mo = re.fullmatch(r"/papi/onboard/(info|apple|windows|csr|p12)", p)
+            if mo:  # public onboarding page: the link's token is the credential, no session
+                ip = self.ip()
+                if icc_onboard.throttled(ip):
+                    return self.send(429, {"error": "Too many attempts, wait 10 minutes."})
+                try:
+                    return self.send(200, onboard_public(mo.group(1), self.body()))
+                except LookupError as ex:
+                    icc_onboard.failed(ip)
+                    return self.send(404, {"error": str(ex)})
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
+                except RuntimeError as ex:
+                    return self.send(502, {"error": str(ex)})
             if p == "/papi/login":
                 if not any(x in PROVIDERS for x in ("local", "ldap")):
                     return self.send(404, {"error": "Password sign-in is disabled."})
@@ -2582,6 +2860,21 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, edit_access(s, b))
                 except ValueError as ex:
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
+            me = re.fullmatch(r"/papi/endpoints/(create|link|delete|settings)", p)
+            if me:
+                if not icc_pki.enabled():
+                    return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
+                fn = {"create": endpoint_create, "link": endpoint_link, "delete": endpoint_delete, "settings": onboard_settings_save}[me.group(1)]
+                try:
+                    return self.send(200, fn(s, b))
+                except PermissionError as ex:
+                    return self.send(403, {"error": str(ex)})
+                except LookupError as ex:
+                    return self.send(404, {"error": str(ex)})
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
+                except RuntimeError as ex:
+                    return self.send(502, {"error": str(ex)})
             if p in ("/papi/radius/save", "/papi/radius/device", "/papi/radius/test"):
                 try:
                     if p.endswith("/test"):
@@ -2890,6 +3183,10 @@ def main():
     threading.Thread(target=repo_watcher, daemon=True).start()
     if icc_pki.enabled():
         threading.Thread(target=icc_pki.watcher, daemon=True).start()
+    if icc_onboard.scep_enabled():  # step-ca's SCEP webhooks (challenge check, issued certificate)
+        threading.Thread(target=icc_onboard.Webhook(onboard_scep_notify, log).serve, daemon=True).start()
+    elif icc_onboard.SCEP_PROVISIONER:
+        log("WARNING: ICC_PKI_SCEP_PROVISIONER is set but ICC_ONBOARD_WEBHOOK_HOST or the CA provisioner is missing: Apple profiles carry a PKCS#12 instead of SCEP")
     ThreadingHTTPServer.request_queue_size = 128  # default 5: a page load fires ~40 requests (nginx auth subrequests); overflow = 1 s SYN retry
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
     srv.daemon_threads = True

@@ -175,6 +175,12 @@ pki:
     requests: {cpu: 10m, memory: 48Mi}
     limits: {cpu: 500m, memory: 256Mi}
 
+onboarding:                 # self-service onboarding of BYOD endpoints (Inventory > Endpoints, public page /onboard/); needs pki.enabled
+  scep: false               # iPhone/iPad/Mac make their own key via SCEP; needs the SCEP provisioner in ca.json:
+                            #   scripts/icc_pki_init.sh ... --webhook-url https://<release>-sd.<namespace>.svc.cluster.local:8444
+                            # false = Apple profiles carry a PKCS#12 made by ICC
+  scepProvisioner: icc-scep
+
 radius:
   enabled: false            # FreeRADIUS (EAP-TLS) pods with an ICC agent sidecar each; needs pki.enabled
   replicas: 2               # NAS devices list both servers; each pod keeps working on its cached policy if ICC is down

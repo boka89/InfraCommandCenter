@@ -4,7 +4,7 @@
 Wanted state lives in the config repository:
   radius.yaml          defaults, NAS clients, ordered policies (Policy > RADIUS pages)
   radius-devices.yaml  per inventory id: enabled, policy override, VLAN override (RADIUS tab on the item page)
-  endpoints.yaml       endpoints (BYOD) outside inventory.yaml, read here; written by the onboarding page (next milestone)
+  endpoints.yaml       endpoints (BYOD) outside inventory.yaml, read here; written by Inventory > Endpoints (icc_onboard.py)
 NAS shared secrets are never in Git: radius.yaml names a key of the Kubernetes Secret / .env file the agents mount.
 
 ICC is a single replica, so it is not in the login path: every RADIUS pod runs icc_radius_agent.py, which pulls the

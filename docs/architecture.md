@@ -14,6 +14,7 @@ ICC is one container image (`ghcr.io/boka89/infracommandcenter`) with two proces
 | blackbox exporter | Bundled (`<release>-blackbox` / compose `blackbox`) | 9115 | HTTP, TCP and ICMP probes of inventory items | optional |
 | Grafana | Bundled (`monitoring.grafana.enabled`, served at `/grafana` on the ICC host) or BYO (`ICC_GRAFANA_URL`) | 3000 | Dashboards; public dashboards are embedded on Inventory › Dashboards | optional |
 | step-ca | Bundled (`pki.enabled`, `<release>-ca` StatefulSet, one pod) / compose profile `pki`, or BYO | 9000 | Certificate authority for RADIUS EAP-TLS: signs and revokes device certificates, generates the CRL ([radius-pki.md](radius-pki.md)) | optional |
+| ICC onboarding webhook | ICC container (`onboarding.scep`) | 8444 HTTPS | step-ca's SCEP webhooks: checks one-time challenges, records issued endpoint certificates. Cluster-internal only | optional |
 | FreeRADIUS + ICC agent | Bundled (`radius.enabled`, `<release>-radius` StatefulSet, two pods) / compose profile `radius` | 1812/1813 UDP, agent 9812 | EAP-TLS logins. The agent pulls the policy bundle from the internal port, decides every login locally and keeps working on its last bundle while ICC is down ([radius-pki.md](radius-pki.md#radius)) | optional |
 | Vaultwarden | Bundled (`vaultwarden.enabled` / compose profile `vaultwarden`) or your own vault | 8080 in the pod, Service port 80 | Password vault for people and the AI operator. ICC itself does not read it | optional |
 | Hermes Agent | BYO (`ICC_HERMES_URL`) or bundled, experimental (`ai.deploy.enabled`, `<release>-hermes` StatefulSet) | 8642 | AI operator: chat, Planner task execution, alarm Check & fix | optional (no AI features without it) |
@@ -81,6 +82,8 @@ The container entrypoint (`docker/entrypoint.sh`) renders `/tmp/nginx/nginx.conf
 | Policy / RADIUS tab: issue or revoke a certificate | `pki/certs/<serial>.yaml` + a line in `changelog.md` |
 | Policy: RADIUS rules, NAS clients, defaults | `radius.yaml` + a line in `changelog.md` |
 | RADIUS tab: device settings | `radius-devices.yaml` + a line in `changelog.md` |
+| Inventory › Endpoints: add, remove, onboarding settings | `endpoints.yaml` (settings: `radius.yaml`) + a line in `changelog.md` |
+| Onboarding page: a device enrolls | `endpoints.yaml` + `pki/certs/<serial>.yaml` + a line in `changelog.md` (committed as "Onboarding via ICC") |
 | RADIUS agent: new server certificate | `pki/certs/<serial>.yaml` + a line in `changelog.md` (committed as "RADIUS agent via ICC") |
 
 The inventory, site structure and instance settings (`inventory.yaml`, `structure.yaml`, `icc.yaml`) are read-only in the UI: people change them in Git or ask the AI. The AI commits with a `Requested-by: <name> (<login>) via ICC` trailer; Changelog › Admin activity attributes commits to the accountable person (`ICC_AGENT_GIT_EMAIL` identifies the agent's own commits).
