@@ -6,7 +6,7 @@ Enable one or more providers with `ICC_AUTH_PROVIDERS` (Helm: `auth.providers`),
 
 ## Local users
 
-- **Bootstrap admin**: `ICC_ADMIN_USER` + `ICC_ADMIN_PASSWORD` (or `ICC_ADMIN_PASSWORD_HASH`). The Helm chart generates the password into the Secret `<release>-admin` unless you set `auth.local.existingSecret`.
+- **Bootstrap admin**: `ICC_ADMIN_USER` + `ICC_ADMIN_PASSWORD` (or `ICC_ADMIN_PASSWORD_HASH`), display name `ICC_ADMIN_NAME` (default `Administrator`; Helm `auth.local.adminName`). The Helm chart generates the password into the Secret `<release>-admin` unless you set `auth.local.existingSecret`.
 - **More users**: mount a YAML file at `ICC_USERS_FILE` (default `/etc/icc/users.yaml`; Helm: `auth.local.usersSecret`, key `users.yaml`). Keep it in a Secret, never in Git.
 
 ```yaml
@@ -32,6 +32,7 @@ Create a hash with `docker run --rm -i ghcr.io/boka89/infracommandcenter python3
 | `ICC_LDAP_CA_FILE` (`caConfigMap`, key `ca.pem`) | CA certificates for LDAPS. Certificates are always verified |
 | `ICC_LDAP_TLS_NAMES` (`tlsNames`) | Expected certificate names when you connect by IP |
 | `ICC_LDAP_STARTTLS` (`startTLS`) | Use StartTLS on `ldap://` |
+| `ICC_LDAP_LABEL` (`label`) | Name of the directory account in the sign-in hint ("Local account or Directory account"), default `Directory account` |
 
 A wrong password is not retried on the next server, so a failed sign-in does not count twice towards an AD lockout.
 
@@ -49,4 +50,4 @@ Register a confidential client with the redirect URI `https://<icc>/papi/oidc/ca
 | `ICC_OIDC_LABEL` | Text of the SSO button |
 | `ICC_PUBLIC_URL` | Must be set so the redirect URI is exact |
 
-The flow is authorization code + PKCE (S256), with state and nonce. ICC receives the ID token directly from the token endpoint over TLS and checks issuer, audience, expiry and nonce (OIDC Core 3.1.3.7). It merges claims from the userinfo endpoint. In 0.1 alpha the flow is tested against a mock provider in CI (`tests/mock_oidc.py`). Please report results with real IdPs.
+The flow is authorization code + PKCE (S256), with state and nonce. ICC receives the ID token directly from the token endpoint over TLS and checks issuer, audience, expiry and nonce (OIDC Core 3.1.3.7). It merges claims from the userinfo endpoint. CI tests the flow against a mock provider (`tests/mock_oidc.py`). Please report results with real IdPs.

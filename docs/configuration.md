@@ -3,7 +3,9 @@
 ICC has two kinds of configuration:
 
 1. **Environment variables (`ICC_*`)** set how this instance runs: where the config repository is, sign-in, the AI agent and metrics. In Kubernetes these come from Helm values and Secrets; with Docker, from `.env`.
-2. **The configuration repository** holds what ICC shows: the inventory, sites, planner, changelog and instance settings.
+2. **The configuration repository** holds what ICC shows: the inventory, sites, networks, planner, changelog, docs, access and instance settings.
+
+Helm values map to these variables in `charts/infra-command-center/templates/deployment.yaml`; anything without a dedicated value can be set with `extraEnv`. For the Compose stack, `.env` also takes `ICC_TAG` (image tag) and `ICC_HTTP_PORT` (published web port, default 8080).
 
 ## Environment variables
 
@@ -12,11 +14,16 @@ ICC has two kinds of configuration:
 | Variable | Default | Meaning |
 |---|---|---|
 | `ICC_PUBLIC_URL` | – | External URL, e.g. `https://icc.example.com` (OIDC redirect, links in notifications) |
-| `ICC_DATA_DIR` | `/data` | Data volume: repository clone, chat transcripts, job history, audit log |
+| `ICC_DATA_DIR` | `/data` | Data volume: repository clone, chat transcripts, job history, audit log ([what lives there](architecture.md#where-state-lives)) |
 | `ICC_SESSION_SECRET` | generated, stored in `/data` | HMAC key for session cookies |
 | `ICC_SESSION_TTL` | `43200` | Session lifetime in seconds |
 | `ICC_COOKIE_SECURE` | `true` | Set `false` only for plain-HTTP testing |
-| `ICC_PORT` / `ICC_SD_PORT` / `ICC_API_PORT` | `8080` / `8081` / `8090` | Web, internal probe-target and API ports |
+| `ICC_PORT` / `ICC_SD_PORT` / `ICC_API_PORT` | `8080` / `8081` / `8090` | Web, internal probe-target and API ports. Non-numeric values (Kubernetes service links such as `tcp://...`) are ignored |
+| `ICC_API_BIND` | `127.0.0.1` | Address the API listens on. Only nginx in the same container needs to reach it |
+| `ICC_RESOLVER` | first `nameserver` of `/etc/resolv.conf` | DNS server nginx uses for upstreams (metrics, legacy docs). Search domains are not applied: use FQDNs |
+| `ICC_FRAME_SRC` | – | Extra origins (space-separated) allowed in the CSP `frame-src`, in addition to `'self'` and the `ICC_GRAFANA_URL` origin |
+| `ICC_SEED_DIR` | `/app/example/config` | Directory copied into a new local repository when `ICC_CONFIG_REPO` is empty |
+| `ICC_VERSION` | set by the image | Version string shown in the UI and `/papi/health` |
 
 ### Configuration repository
 
@@ -32,12 +39,12 @@ ICC has two kinds of configuration:
 | `ICC_GIT_WEB` | derived | Web URL for commit/file links (derived automatically for GitHub, GitLab and Gitea URLs) |
 | `ICC_GIT_EMAIL` | `icc@localhost` | Author e-mail of UI commits (`<Name> via ICC`) |
 | `ICC_AGENT_GIT_EMAIL` | – | E-mail the AI commits with, used to attribute its own commits |
-| `ICC_INVENTORY_FILE`, `ICC_STRUCTURE_FILE`, `ICC_PLANNER_FILE`, `ICC_CHANGELOG_FILE`, `ICC_INSTANCE_FILE` | – | Repo-relative path of one file, when your repository keeps it somewhere else (e.g. an existing `docs/operations/todo.md`) |
+| `ICC_INVENTORY_FILE`, `ICC_STRUCTURE_FILE`, `ICC_PLANNER_FILE`, `ICC_CHANGELOG_FILE`, `ICC_INSTANCE_FILE`, `ICC_NETWORKS_FILE`, `ICC_ACCESS_FILE`, `ICC_ACCESS_STATUS_FILE` | – | Repo-relative path of one file, when your repository keeps it somewhere else (e.g. an existing `docs/operations/todo.md`) |
 | `ICC_SETTINGS_DIR`, `ICC_ICONS_DIR` | `<path>/settings`, `<path>/icons` | Repo-relative directories for per-user settings and extra icons |
 
 ### Sign-in
 
-See [auth.md](auth.md): `ICC_AUTH_PROVIDERS`, `ICC_ADMIN_*`, `ICC_USERS_FILE`, `ICC_LDAP_*`, `ICC_OIDC_*`.
+See [auth.md](auth.md): `ICC_AUTH_PROVIDERS` (default `local`), `ICC_ADMIN_USER`, `ICC_ADMIN_NAME`, `ICC_ADMIN_PASSWORD`, `ICC_ADMIN_PASSWORD_HASH`, `ICC_USERS_FILE`, `ICC_LDAP_*`, `ICC_OIDC_*`.
 
 ### AI, metrics, docs
 
@@ -59,9 +66,13 @@ See [auth.md](auth.md): `ICC_AUTH_PROVIDERS`, `ICC_ADMIN_*`, `ICC_USERS_FILE`, `
 icc.yaml          instance name, AI house rules, links, Kubernetes/capacity hints, extra config files
 structure.yaml    regions › sites › buildings › floors
 inventory.yaml    node types, categories, nodes, services, Grafana, quick links
+networks.yaml     IP plan: VLANs, subnets, DHCP scopes and reservations, UniFi controllers (optional)
 planner.md        tasks by area (## headings), Markdown task list with tags
 changelog.md      one line per change, newest first
-settings/users/<login>.yaml    written by ICC (theme, time zone)
+access.yaml       wanted access to the AI agent, edited on the Access page (optional)
+access-status.yaml  written by hermes_access_sync.py on the agent host (optional)
+icons/            extra service icons
+settings/users/<login>.yaml    written by ICC (theme, time zone); <login>.jpg|png|webp profile picture
 settings/hermes/<login>.yaml   written by ICC (chat folders + instructions)
 docs/             integrated documentation: Markdown pages, optional nav.yml, assets/ (icons, images, docs.css)
 ```

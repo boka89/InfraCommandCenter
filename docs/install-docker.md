@@ -7,13 +7,21 @@ cp .env.example .env      # at least ICC_ADMIN_PASSWORD
 docker compose up -d
 ```
 
-Open `http://<host>:8080/` and sign in as `admin`. The stack is ICC, VictoriaMetrics and the blackbox exporter. Add `--profile vaultwarden` to also run Vaultwarden.
+Open `http://<host>:8080/` and sign in as `admin`. The stack is ICC, VictoriaMetrics and the blackbox exporter. Add `--profile vaultwarden` to also run Vaultwarden (published on `VAULTWARDEN_PORT`, default 8222).
+
+| File | Purpose |
+|---|---|
+| `docker-compose.yml` | Services `icc`, `victoriametrics`, `blackbox`, `vaultwarden` (profile); volumes `icc-data`, `vm-data`, `vw-data` |
+| `.env` (from `.env.example`) | `ICC_*` settings ([configuration.md](configuration.md)), plus `ICC_TAG` (image tag, default the release of the checkout), `ICC_HTTP_PORT` (published port, default 8080) and the Vaultwarden settings |
+| `vm-scrape.yml` | Scrape config of the bundled VictoriaMetrics: add your exporters here |
+| `blackbox.yml` | blackbox exporter modules `http`, `tcp`, `icmp` |
 
 ## Production checklist
 
 - Put a TLS reverse proxy (Caddy, Traefik, nginx) in front, set `ICC_PUBLIC_URL=https://...`, and remove `ICC_COOKIE_SECURE=false`.
 - Point `ICC_CONFIG_REPO` at your repository and give ICC a deploy key (`ICC_GIT_SSH_KEY` + `ICC_GIT_KNOWN_HOSTS`).
-- Back up the `icc-data` volume (chats, job history, audit log). Configuration is already in Git.
+- Back up the `icc-data` volume (chats, job history, audit log). Configuration is already in Git. See [operations.md](operations.md#backup-and-restore).
+- Pin `ICC_TAG` to a release and follow [upgrading.md](upgrading.md) for updates.
 - Only the web port (8080) should be published. 8081 (probe targets) stays on the compose network.
 
 ## Single container (no bundled monitoring)
@@ -24,3 +32,7 @@ docker run -d --name icc -p 8080:8080 -v icc-data:/data \
   -e ICC_METRICS_URL=http://prometheus.lan:9090 \
   ghcr.io/boka89/infracommandcenter:0.5.2-alpha
 ```
+
+Without bundled monitoring, `ICC_METRICS_URL` must be reachable from the container and resolvable by nginx (set `ICC_RESOLVER` if the container's DNS cannot resolve it).
+
+Next: [configuration](configuration.md) · [sign-in](auth.md) · [monitoring](monitoring.md) · [AI operator](ai-hermes.md) · [operations](operations.md)

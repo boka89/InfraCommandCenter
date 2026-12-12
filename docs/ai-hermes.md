@@ -10,7 +10,7 @@ ICC is designed AI-first. The UI shows the state of everything and lets people d
 | **Planner › Execute with Hermes** | an unattended run for that task. The AI updates the task when finished (done, or waiting with a question) |
 | **Alarms › Check & fix** | an unattended run that confirms the alarm, finds the cause, fixes it and verifies |
 
-Each prompt includes who asked, the location of the configuration repository and its conventions (commit with a `Requested-by` trailer, add a changelog line), and the **house rules** from `icc.yaml` (`assistant.instructions`). Unattended runs are queued one at a time. With `ICC_HERMES_AUTO_APPROVE=true` (default) ICC answers Hermes' approval prompts automatically, which means **full access**. Set it to `false` and runs that hit an approval will wait. Approval from the UI is on the roadmap.
+Each prompt includes who asked, the location of the configuration repository and its conventions (commit with a `Requested-by` trailer, add a changelog line), and the **house rules** from `icc.yaml` (`assistant.instructions`). Unattended runs are queued one at a time. With `ICC_HERMES_AUTO_APPROVE=true` (default) ICC answers Hermes' approval prompts automatically, which means **full access**. Set it to `false` and runs that hit an approval wait for a person: the prompt appears in the chat as an approval card (once / deny / session / always) with the command and the agent's reason. The card also appears when Hermes refuses an automatic answer. Questions the agent asks with its clarify tool are answered in the chat as well. Runs that lose contact with the agent are given up after `ICC_HERMES_LOST_S` seconds (default 1800).
 
 ## Connect an existing Hermes
 
@@ -34,4 +34,4 @@ Optional: create a Hermes webhook route (deliver-only) for your chat platform an
 kubectl -n icc create secret generic hermes-provider --from-literal=OPENROUTER_API_KEY=sk-or-...
 ```
 
-Then finish the setup inside the pod (`kubectl -n icc exec -it icc-hermes-0 -- hermes model`). This path is new in 0.1 alpha. Running Hermes on a dedicated VM with SSH access to your servers is the better-tested setup today.
+Then finish the setup inside the pod (`kubectl -n icc exec -it icc-hermes-0 -- hermes model`). This path is experimental. Running Hermes on a dedicated VM with SSH access to your servers is the better-tested setup today.

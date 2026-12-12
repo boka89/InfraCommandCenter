@@ -26,3 +26,5 @@ vaultwarden:
 ```
 
 Signups are disabled. Invite users from the admin page (`/admin`). Then create an organisation, a collection for infrastructure credentials, and an account for the AI operator.
+
+Back up your vault and the Kubernetes Secrets / `.env` that ICC uses; they are not in the configuration repository. See [operations.md](operations.md#backup-and-restore).

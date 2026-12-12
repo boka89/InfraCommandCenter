@@ -1,0 +1,65 @@
+# Upgrading
+
+ICC is alpha: minor versions can change configuration or behaviour. Read the [changelog](../CHANGELOG.md) for every version between yours and the target before upgrading. Only the latest release gets fixes ([SECURITY.md](../SECURITY.md)).
+
+## Versions and pinning
+
+| Artifact | Tags | Pin in production |
+|---|---|---|
+| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-alpha` per release; `alpha` (latest release); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.5.2-alpha` |
+| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-alpha`, same as the app version | `--version 0.5.2-alpha` |
+| Git tag | `vX.Y.Z-alpha` | for installs from a checkout or Argo CD `targetRevision` |
+
+The chart's `image.tag` defaults to its `appVersion`, so pinning the chart version pins the image. If you set `image.tag` explicitly, change it together with the chart version. Do not run `main` or `alpha` in production: the version would change on every restart.
+
+Check what is running: `curl -s https://icc.example.com/papi/health` (field `version`), or the version under the user in the sidebar.
+
+## Before you upgrade
+
+1. Read the changelog entries between the two versions (`### Changed` sections can need action).
+2. Back up the data volume ([operations.md](operations.md#backup-and-restore)). Configuration is in Git and needs nothing extra.
+3. Note that ICC restarts with a short outage (single replica, `Recreate`). Running AI runs continue in Hermes; ICC picks them up again after the restart.
+
+## Helm
+
+```bash
+helm upgrade icc oci://ghcr.io/boka89/charts/infra-command-center --version <new-version> \
+  -n icc -f my-values.yaml
+kubectl -n icc rollout status deploy/icc
+curl -s https://icc.example.com/papi/health
+```
+
+Compare the defaults before upgrading: `helm show values oci://ghcr.io/boka89/charts/infra-command-center --version <new-version>`. The bundled VictoriaMetrics, Grafana, Vaultwarden and Hermes images are pinned in the chart values and move with the chart; override `monitoring.victoriametrics.image`, `monitoring.grafana.image`, `vaultwarden.image` or `ai.deploy.image` to hold them back.
+
+With Argo CD or Flux, change the chart version (Argo CD `targetRevision`) and, if you set it, `image.tag` in the same commit. Use existing Secrets instead of chart-generated ones ([operations.md](operations.md#troubleshooting), last row).
+
+## Docker Compose
+
+The image tag comes from `ICC_TAG` (default: the version of the checked-out `docker-compose.yml`).
+
+```bash
+cd InfraCommandCenter && git fetch --tags && git checkout v<new-version>   # updates the compose files and default tag
+cd deploy/compose && docker compose pull && docker compose up -d
+```
+
+Or keep your compose files and only set `ICC_TAG=<new-version>` in `.env`, then `docker compose pull icc && docker compose up -d icc`. Compare `deploy/compose/.env.example`, `vm-scrape.yml` and `blackbox.yml` with your copies after checking out a new tag.
+
+## Rollback
+
+| Install | Rollback |
+|---|---|
+| Helm | `helm rollback icc <revision> -n icc` (`helm history icc -n icc` lists revisions) |
+| Argo CD / Flux | revert the version commit |
+| Compose | set `ICC_TAG` back and `docker compose up -d icc` |
+
+A rollback keeps the data volume (chat JSON files, `jobs.json`, `audit.jsonl`); restore the backup taken before the upgrade if the older version cannot read it. Configuration files in Git are rolled back with `git revert`.
+
+## Version-specific notes
+
+| Upgrading to | Note |
+|---|---|
+| 0.2.0 | Alarms became incidents (P1/P2/P3/none) instead of warning levels; set `priority:` on inventory items that are critical. The chart sets `enableServiceLinks: false` |
+| 0.2.1 | Fixes the Git key `bad permissions` failure after volume remounts; all bundled pods use `fsGroupChangePolicy: OnRootMismatch` |
+| 0.4.5 | The config repository is pulled in the background every `ICC_GIT_SYNC_S` seconds (default 15); `/papi/health` reports the sync state |
+| 0.5.0 | New `access.yaml` / `access-status.yaml` in the config repository and `scripts/hermes_access_sync.py` for the agent host ([access.md](access.md)); optional |
+| 0.5.2 | Required for auto-approval with current Hermes Agent versions |

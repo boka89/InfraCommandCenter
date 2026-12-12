@@ -54,4 +54,10 @@ kubectl -n icc create secret generic icc-hermes --from-literal=api-key=<API_SERV
 - ICC runs as a single replica with a `ReadWriteOnce` volume (strategy `Recreate`). The volume holds the repository clone, chat transcripts and job history. It is kept on uninstall (`helm.sh/resource-policy: keep`).
 - The blackbox exporter needs `NET_RAW` and runs as root for ICMP. Set `monitoring.blackbox.enabled=false` if your policy forbids that and you probe elsewhere.
 - To resolve internal names from probes (for example AD DNS), set `monitoring.blackbox.dnsServers`.
+- The chart sets `enableServiceLinks: false` and `fsGroupChangePolicy: OnRootMismatch`; keep both if you render your own manifests ([operations.md](operations.md#troubleshooting)).
+- Upstream URLs that nginx proxies to (`monitoring.url`) must be FQDNs (`<svc>.<ns>.svc.cluster.local`): nginx's resolver ignores search domains.
+- With Argo CD or Flux, Helm `lookup` does not work: create the admin, Hermes and Grafana admin Secrets yourself and reference them (`auth.local.existingSecret`, `ai.existingSecret`, `monitoring.grafana.adminSecret`), or the generated values change on every render.
+- Without an ingress: `kubectl -n icc port-forward svc/icc 8080:80`, with `extraEnv` `ICC_COOKIE_SECURE=false` for plain HTTP.
 - The `-sd` Service (port 8081) serves probe targets in-cluster. Do not expose it.
+
+All values are documented in [`values.yaml`](../charts/infra-command-center/values.yaml). Next: [configuration](configuration.md) · [sign-in](auth.md) · [monitoring](monitoring.md) · [AI operator](ai-hermes.md) · [operations](operations.md) · [upgrading](upgrading.md)
