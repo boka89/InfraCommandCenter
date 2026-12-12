@@ -107,6 +107,12 @@ step certificate create "$NAME Intermediate CA" "$C/intermediate_ca.crt" "$C/int
   --ca "$O/root_ca.crt" --ca-key "$O/root_ca_key" --ca-password-file "$O/.root-password" --password-file "$C/password"
 rm -f "$O/.root-password"
 cp "$O/root_ca.crt" "$C/root_ca.crt"
+# iOS requires the GetCACert response to carry a dedicated RA certificate first (SecSCEPValidateCACertMessage):
+# create a signed RA key/cert and add it to the SCEP provisioner as its decrypter.
+openssl req -new -newkey rsa:2048 -nodes -keyout "$C/.scep-ra-key.pem" -subj "/CN=$PROV RA $NAME" -out "$C/.scep-ra.csr" 2>/dev/null
+openssl x509 -req -in "$C/.scep-ra.csr" -CA "$C/intermediate_ca.crt" -CAkey "$C/intermediate_ca_key" -passin file:"$C/password" \
+  -CAcreateserial -days $((INT_YEARS * 365)) -out "$C/.scep-ra-cert.pem" \
+  -extfile <(printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\n') 2>/dev/null
 
 # JWK provisioner for ICC: ICC signs one-time tokens with this EC key to issue and revoke certificates
 openssl ecparam -name prime256v1 -genkey -noout -out "$C/provisioner.key.tmp"
@@ -117,7 +123,7 @@ step crypto jwk thumbprint < "$C/.prov.pub.json" | tr -d '\n' > "$C/provisioner.
 
 [ -n "$WEBHOOK" ] && scep_json "$PUBLIC_URL" "$WEBHOOK" > "$C/.scep.json"
 python3 - "$C" "$DNS" "$PUBLIC_URL" "$PROV" "$MAX_DAYS" "$DEFAULT_DAYS" <<'PY'
-import json, os, sys
+import base64, json, os, sys
 c, dns, url, prov, max_days, def_days = sys.argv[1:7]
 pub = json.load(open(f"{c}/.prov.pub.json"))
 pub["kid"] = open(f"{c}/provisioner.kid").read().strip()
@@ -158,7 +164,11 @@ cfg = {
     "tls": {"minVersion": 1.2, "maxVersion": 1.3, "renegotiation": False},
 }
 if os.path.exists(f"{c}/.scep.json"):
-    cfg["authority"]["provisioners"].append(json.load(open(f"{c}/.scep.json")))
+    scep = json.load(open(f"{c}/.scep.json"))
+    if os.path.exists(f"{c}/.scep-ra-cert.pem"):
+        scep["decrypterCertificate"] = base64.b64encode(open(f"{c}/.scep-ra-cert.pem", "rb").read()).decode()
+        scep["decrypterKeyPEM"] = base64.b64encode(open(f"{c}/.scep-ra-key.pem", "rb").read()).decode()
+    cfg["authority"]["provisioners"].append(scep)
 json.dump(cfg, open(f"{c}/ca.json", "w"), indent=2)
 PY
 rm -f "$C/.prov.pub.json" "$C/.prov.priv.json" "$C/.scep.json"
