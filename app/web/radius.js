@@ -49,7 +49,7 @@
 
   /* ---------- rules ---------- */
   const condText = (m) => {
-    const parts = [["types", "type"], ["sites", "site"], ["nas", "NAS"], ["ssids", "SSID"]].filter(([k]) => (m || {})[k] && m[k].length).map(([k, l]) => `${l} ${m[k].join(" / ")}`);
+    const parts = [["types", "device type"], ["sites", "site"], ["groups", "device group"], ["roles", "device role"], ["nas", "NAS"], ["ssids", "SSID"]].filter(([k]) => (m || {})[k] && m[k].length).map(([k, l]) => `${l} ${m[k].join(" / ")}`);
     return parts.length ? parts.join(" and ") : "any device";
   };
   const actText = (p) => (p.action === "reject" ? "reject" : `accept${p.vlan ? `, VLAN ${p.vlan}` : ""}${p.filterId ? `, Filter-Id ${p.filterId}` : ""}${p.sessionTimeout ? `, session ${p.sessionTimeout}s` : ""}`);
@@ -59,22 +59,31 @@
       <div class="acc-add"><input data-rr="id" placeholder="rule-id" value="${esc(p.id || "")}" style="max-width:180px"><input data-rr="name" placeholder="Name" value="${esc(p.name || "")}">
         <select data-rr="action"><option value="accept" ${p.action !== "reject" ? "selected" : ""}>Accept</option><option value="reject" ${p.action === "reject" ? "selected" : ""}>Reject</option></select>
         <label class="pill"><input type="checkbox" data-rr="enabled" ${p.enabled !== false ? "checked" : ""}> enabled</label></div>
-      <h3>When (empty = any)</h3>
-      <div class="faint acc-hint">Device type</div>${chips("types", [...new Set([...(d.types || []), "endpoint"])])}
-      <div class="faint acc-hint">Site</div>${chips("sites", d.sites || [])}
-      <div class="faint acc-hint">Device group (Policy › Network devices)</div>${chips("groups", d.groups || [])}
-      <div class="faint acc-hint">Device role</div>${chips("roles", d.roles || [])}
-      <div class="faint acc-hint">NAS (switch / access point)</div>${chips("nas", (d.nasClients || []).map((n) => n.device))}
-      <div class="faint acc-hint">SSIDs, comma separated (Wi-Fi only)</div><div class="acc-add" style="margin-top:4px"><input data-rr="ssids" placeholder="SSIDs, comma separated (Wi-Fi only)" value="${esc(((p.match || {}).ssids || []).join(", "))}"></div>
-      ${p.action === "reject" ? "" : `<h3>Then</h3><div class="faint acc-hint">VLAN · Filter-Id (ACL name on the switch or AP) · session timeout in seconds; leave empty to skip</div><div class="acc-add" style="margin-top:4px"><input data-rr="vlan" inputmode="numeric" placeholder="VLAN (1-4094)" value="${esc(p.vlan || "")}" style="max-width:150px">
-        <input data-rr="filterId" placeholder="Filter-Id (ACL name, optional)" value="${esc(p.filterId || "")}"><input data-rr="sessionTimeout" inputmode="numeric" placeholder="Session timeout, s" value="${esc(p.sessionTimeout || "")}" style="max-width:170px"></div>`}
+      <div class="card pad0" style="margin:10px 0"><div class="title"><h3>Conditions</h3><span class="faint">every condition must hold; a condition without a value is ignored</span></div>
+        <div class="ise-cond">
+          <div class="ise-condrow"><label>Device type</label><div>${chips("types", [...new Set([...(d.types || []), "endpoint"])])}</div></div>
+          <div class="ise-condrow"><label>Site</label><div>${chips("sites", d.sites || [])}</div></div>
+          <div class="ise-condrow"><label>Device group</label><div>${chips("groups", d.groups || [])}</div></div>
+          <div class="ise-condrow"><label>Device role</label><div>${chips("roles", d.roles || [])}</div></div>
+          <div class="ise-condrow"><label>NAS (switch / access point)</label><div>${chips("nas", (d.nasClients || []).map((n) => n.device))}</div></div>
+          <div class="ise-condrow"><label>SSID (Wi-Fi)</label><div class="acc-add" style="margin:0"><input data-rr="ssids" placeholder="SSIDs, comma separated" value="${esc(((p.match || {}).ssids || []).join(", "))}"></div></div>
+        </div></div>
+      ${p.action === "reject" ? "" : `<div class="card pad0" style="margin:10px 0"><div class="title"><h3>Authorization profile</h3><span class="faint">the RADIUS reply for a login that matches</span></div>
+        <div class="ise-cond">
+          <div class="ise-condrow"><label>VLAN ID</label><div class="acc-add" style="margin:0"><input data-rr="vlan" inputmode="numeric" placeholder="(leave empty for the switch port's own VLAN)" value="${esc(p.vlan || "")}" style="max-width:150px"><span class="faint acc-hint" style="align-self:center">e.g. 101 to push clients into VLAN 101</span></div></div>
+          <div class="ise-condrow"><label>Filter-Id (ACL)</label><div class="acc-add" style="margin:0"><input data-rr="filterId" placeholder="ACL name on the switch, optional" value="${esc(p.filterId || "")}"></div></div>
+          <div class="ise-condrow"><label>Session timeout</label><div class="acc-add" style="margin:0"><input data-rr="sessionTimeout" inputmode="numeric" placeholder="seconds, optional" value="${esc(p.sessionTimeout || "")}" style="max-width:170px"></div></div>
+        </div></div>`}
       <div class="acc-add"><button class="primary sm" type="submit">Done</button><button class="ghost sm" type="button" data-rr-del="${i}">Delete rule</button></div></form>`;
   }
   function rulesView(d) {
     const rules = R.rules || [], dirty = JSON.stringify(rules) !== JSON.stringify(d.policies);
     const rows = rules.map((p, i) => R.edit === i ? `<li class="rr-item">${ruleForm(p, i, d)}</li>` : `<li class="rr-item${p.enabled === false ? " rr-off" : ""}">
         <span class="rr-n">${i + 1}</span><div style="flex:1;min-width:0"><b>${esc(p.name || p.id)}</b> <span class="mono faint">${esc(p.id)}</span>${p.enabled === false ? ' <span class="pill idle">off</span>' : ""}
-        <div class="sub">If ${esc(condText(p.match))}: <b>${esc(actText(p))}</b></div></div>
+        <div class="ise-block">
+          <div class="ise-row"><span class="ise-h">Conditions</span><span class="ise-v">${esc(condText(p.match))}</span></div>
+          <div class="ise-row"><span class="ise-h">Permissions</span><span class="ise-v">${esc(actText(p))}</span></div>
+        </div></div>
         ${d.canManage ? `<button class="ghost sm" data-rr-up="${i}" ${i ? "" : "disabled"} title="Move up">↑</button><button class="ghost sm" data-rr-down="${i}" ${i < rules.length - 1 ? "" : "disabled"} title="Move down">↓</button><button class="ghost sm" data-rr-edit="${i}">Edit</button>` : ""}</li>`).join("");
     const df = d.defaults;
     return `${agentsCard(d)}
@@ -172,7 +181,7 @@
     return q;
   };
   document.addEventListener("click", (e) => {
-    if (current !== "policy" && current !== "item") return;
+    if (!POLICY_ROUTES.includes(current) && current !== "item") return;
     const t = e.target.closest("[data-rr-add],[data-rr-edit],[data-rr-up],[data-rr-down],[data-rr-del],[data-rr-save],[data-rr-reset],[data-rr-defaults],[data-nas-del],[data-nas-save]");
     if (!t) return;
     e.preventDefault(); const ds = t.dataset; R.note = "";

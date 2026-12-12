@@ -942,3 +942,14 @@ input.rr-in { font: 400 13px/1.4 var(--font); color: var(--fg); background: var(
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 10px 14px;
   box-shadow: 0 8px 30px color-mix(in srgb, #000 35%, transparent); }
 .grp-savebar span { color: var(--muted); font-size: 13px; }
+
+/* RADIUS policy: ISE-style conditions / permissions rows */
+.ise-block { margin-top: 4px; }
+.ise-row { display: flex; gap: 8px; align-items: baseline; }
+.ise-h { flex: 0 0 92px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.ise-v { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.ise-cond { display: grid; gap: 2px; padding: 4px 14px 10px; }
+.ise-condrow { display: flex; gap: 10px; align-items: flex-start; }
+.ise-condrow > label { flex: 0 0 150px; font-size: 12.5px; color: var(--muted); padding-top: 7px; text-align: right; }
+.ise-condrow .chips { padding-top: 5px; }
+.ise-condrow input { min-width: 220px; }
