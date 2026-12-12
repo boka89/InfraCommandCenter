@@ -1,6 +1,6 @@
 # Roadmap
 
-ICC is in **alpha** (current release 0.5.2-alpha). Priorities can change based on feedback, so open an issue to vote or propose. What shipped in each version is in the [changelog](CHANGELOG.md).
+ICC is in **beta** (current release 0.5.2-beta). Priorities can change based on feedback, so open an issue to vote or propose. What shipped in each version is in the [changelog](CHANGELOG.md).
 
 ## Shipped (0.1 – 0.5 alpha)
 - Single image (nginx + Python API), Helm chart and docker-compose

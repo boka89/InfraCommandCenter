@@ -2,6 +2,13 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.5.2-beta] — 2026-12-12
+
+### Changed
+- **Beta.** ICC moves from alpha to beta. The code is the same as 0.5.2-alpha; the label says it is ready for wider use. Configuration and APIs can still change before 1.0, with upgrade notes in `docs/upgrading.md`.
+- Images from beta tags also get the `beta` channel tag (`alpha` stays on alpha releases).
+- Documentation restructured: `docs/index.md` hub, expanded architecture, new operations and upgrading guides. Product website: https://infracc.bokors.net.
+
 ## [0.5.2-alpha] — 2026-12-07
 
 ### Fixed

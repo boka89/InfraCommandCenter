@@ -1,6 +1,6 @@
 # ICC documentation
 
-Technical documentation for Infra Command Center (ICC) 0.5.2-alpha. The product overview is on https://infracc.bokors.net.
+Technical documentation for Infra Command Center (ICC) 0.5.2-beta. The product overview is on https://infracc.bokors.net.
 
 ## Concepts
 

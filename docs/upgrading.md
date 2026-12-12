@@ -6,11 +6,11 @@ ICC is alpha: minor versions can change configuration or behaviour. Read the [ch
 
 | Artifact | Tags | Pin in production |
 |---|---|---|
-| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-alpha` per release; `alpha` (latest release); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.5.2-alpha` |
-| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-alpha`, same as the app version | `--version 0.5.2-alpha` |
-| Git tag | `vX.Y.Z-alpha` | for installs from a checkout or Argo CD `targetRevision` |
+| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.5.2-beta` |
+| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.5.2-beta` |
+| Git tag | `vX.Y.Z-beta` (earlier `vX.Y.Z-alpha`) | for installs from a checkout or Argo CD `targetRevision` |
 
-The chart's `image.tag` defaults to its `appVersion`, so pinning the chart version pins the image. If you set `image.tag` explicitly, change it together with the chart version. Do not run `main` or `alpha` in production: the version would change on every restart.
+The chart's `image.tag` defaults to its `appVersion`, so pinning the chart version pins the image. If you set `image.tag` explicitly, change it together with the chart version. Do not run `main`, `alpha` or `beta` in production: the version would change on every restart.
 
 Check what is running: `curl -s https://icc.example.com/papi/health` (field `version`), or the version under the user in the sidebar.
 

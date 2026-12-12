@@ -71,7 +71,7 @@ helm template t charts/infra-command-center --set ingress.enabled=true --set ai.
 | Workflow | Trigger | Does |
 |---|---|---|
 | `ci.yml` | push to `main`, pull requests | Python and JS syntax, the tests above, nginx config render + `nginx -t`, image build and run test (sign in, read the inventory, 401 without session), Helm lint and template |
-| `release.yml` | push to `main`, tags `v*` | Multi-arch image to `ghcr.io/boka89/infracommandcenter` (`main`, `sha-<commit>`; on tags also `X.Y.Z-alpha` and `alpha`). On tags: chart pushed to `oci://ghcr.io/boka89/charts` and a GitHub prerelease |
+| `release.yml` | push to `main`, tags `v*` | Multi-arch image to `ghcr.io/boka89/infracommandcenter` (`main`, `sha-<commit>`; on tags also `X.Y.Z-<alpha|beta>` and the channel tag `alpha` or `beta`). On tags: chart pushed to `oci://ghcr.io/boka89/charts` and a GitHub prerelease |
 
 A release bumps the version in `Chart.yaml` (`version` + `appVersion`), the `Dockerfile` (`ICC_VERSION`), `app/api/icc_api.py` (`VERSION`), `release.yml`, `deploy/compose/docker-compose.yml`, the README and the install docs, adds a `CHANGELOG.md` section, and is tagged `vX.Y.Z-alpha`.
 

@@ -1,4 +1,4 @@
-Infra Command Center {{ .Chart.AppVersion }} is installed (alpha).
+Infra Command Center {{ .Chart.AppVersion }} is installed (beta).
 
 {{- if .Values.ingress.enabled }}
 Open: http{{ if .Values.ingress.tlsSecretName }}s{{ end }}://{{ .Values.ingress.host }}/

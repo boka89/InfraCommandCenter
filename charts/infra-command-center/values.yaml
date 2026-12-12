@@ -69,7 +69,7 @@ ai:
   notify:                 # optional Hermes webhook route (deliver-only) for start/finish notices
     url: ""
     existingSecret: ""    # key `notify-secret`
-  # Deploy Hermes Agent next to ICC (EXPERIMENTAL in 0.1 alpha). Needs an LLM provider key.
+  # Deploy Hermes Agent next to ICC (EXPERIMENTAL). Needs an LLM provider key.
   deploy:
     enabled: false
     image: nousresearch/hermes-agent:latest

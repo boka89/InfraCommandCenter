@@ -4,7 +4,7 @@ ICC is a self-hosted, AI-first command center for the infrastructure of a small 
 
 Product overview: **https://infracc.bokors.net**. This repository holds the code and all technical documentation.
 
-> **Status: 0.5.2-alpha.** Usable, but configuration and APIs can still change before 1.0. Read the [changelog](CHANGELOG.md) before upgrading, and [open an issue](https://github.com/boka89/InfraCommandCenter/issues) for anything that breaks.
+> **Status: 0.5.2-beta.** Usable, but configuration and APIs can still change before 1.0. Read the [changelog](CHANGELOG.md) before upgrading, and [open an issue](https://github.com/boka89/InfraCommandCenter/issues) for anything that breaks.
 
 ![ICC overview with the example configuration](docs/img/overview.png)
 
@@ -15,14 +15,14 @@ Product overview: **https://infracc.bokors.net**. This repository holds the code
 ```bash
 git clone https://github.com/boka89/InfraCommandCenter && cd InfraCommandCenter/deploy/compose
 cp .env.example .env          # set ICC_ADMIN_PASSWORD
-docker compose up -d          # ICC 0.5.2-alpha + VictoriaMetrics + blackbox exporter
+docker compose up -d          # ICC 0.5.2-beta + VictoriaMetrics + blackbox exporter
 # open http://<host>:8080/ and sign in as admin
 ```
 
 ### Kubernetes (Helm)
 
 ```bash
-helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.5.2-alpha \
+helm install icc oci://ghcr.io/boka89/charts/infra-command-center --version 0.5.2-beta \
   -n icc --create-namespace \
   --set ingress.enabled=true --set ingress.host=icc.example.com
 kubectl -n icc get secret icc-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
@@ -50,9 +50,9 @@ Start at the [documentation index](docs/index.md).
 
 | Artifact | Location |
 |---|---|
-| Container image | `ghcr.io/boka89/infracommandcenter:<version>`, e.g. `0.5.2-alpha`. Builds of `main` are tagged `main` and `sha-<commit>`. |
+| Container image | `ghcr.io/boka89/infracommandcenter:<version>`, e.g. `0.5.2-beta`. Builds of `main` are tagged `main` and `sha-<commit>`. |
 | Helm chart | `oci://ghcr.io/boka89/charts/infra-command-center` (chart version = app version) |
-| Releases | [GitHub releases](https://github.com/boka89/InfraCommandCenter/releases): alpha prereleases, tags `vX.Y.Z-alpha` |
+| Releases | [GitHub releases](https://github.com/boka89/InfraCommandCenter/releases): prereleases, tags `vX.Y.Z-beta` (earlier `vX.Y.Z-alpha`) |
 
 ## License
 

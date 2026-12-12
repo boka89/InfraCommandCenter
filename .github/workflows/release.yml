@@ -27,7 +27,7 @@ jobs:
       - name: Version
         id: v
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"; else echo "version=0.5.2-alpha+${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"; else echo "version=0.5.2-beta+${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -36,7 +36,8 @@ jobs:
             type=ref,event=branch
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
-            type=raw,value=alpha,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=alpha,enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-alpha') }}
+            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-beta') }}
       - uses: docker/build-push-action@v6
         with:
           context: .
