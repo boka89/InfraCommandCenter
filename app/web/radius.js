@@ -40,7 +40,7 @@
       ${rows.map((a) => `<tr><td class="mono">${esc(a.name)}</td>
         <td>${a.online ? '<span class="pill ok">online</span>' : `<span class="pill bad">last seen ${esc(when(a.seenAt))}</span>`}${a.bundleError ? `<div class="sub acc-hint">${esc(a.bundleError)}</div>` : ""}</td>
         <td>${a.current ? '<span class="pill ok">current</span>' : '<span class="pill warn">updating</span>'}</td>
-        <td>${esc(when(a.crlNextUpdate))}</td><td>${esc(when(a.serverCertNotAfter))}</td>
+        <td>${esc(when(a.crlNextUpdate))}</td><td>${esc(when(a.serverCertNotAfter))}${d.canManage ? ` <button class="ghost sm" data-rad-renew="${esc(a.name)}" ${R.busy ? "disabled" : ""} title="Have this RADIUS pod re-key itself and get a new certificate">${R.busy === "renew" ? "Renewing…" : "Renew"}</button>` : ""}</td>
         <td>${a.nasClients ?? "—"}${(a.missingSecrets || []).length ? ` <span class="pill warn" title="Secret keys missing in the NAS secret: ${esc(a.missingSecrets.join(", "))}">${a.missingSecrets.length} without secret</span>` : ""}</td>
         <td class="faint">${a.accepts || 0} accepted · ${a.rejects || 0} rejected</td></tr>`).join("")}</tbody></table>`
       : `<div class="empty">${d.enabled ? "No RADIUS server has reported yet." : "The RADIUS servers are not deployed (radius.enabled in the Helm values). You can prepare rules and NAS clients now."}</div>`;
