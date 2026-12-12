@@ -21,6 +21,7 @@ Technical documentation for Infra Command Center (ICC) 0.5.2-beta. The product o
 | [AI operator](ai-hermes.md) | Connecting Hermes Agent, what ICC sends to it, approvals, the experimental bundled agent |
 | [Access page](access.md) | Who can use the agent and what it can use; `hermes_access_sync.py` on the agent host |
 | [Secrets](secrets.md) | Where secrets live, using your own vault, the optional Vaultwarden |
+| [RADIUS and PKI](radius-pki.md) | Certificate authority (step-ca) for EAP-TLS: setup, device certificates, revocation, public CRL (in development) |
 
 ## Operations
 

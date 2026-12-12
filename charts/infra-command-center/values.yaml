@@ -156,6 +156,25 @@ vaultwarden:
     host: ""
     tlsSecretName: ""
 
+# ---------------------------------------------------------------- PKI for RADIUS (optional, in development)
+# Certificate authority (step-ca) for device certificates used with EAP-TLS: Policy > Certificate authority and
+# Certificates, and the RADIUS tab on each inventory device. Create the CA files with scripts/icc_pki_init.sh first
+# (docs/radius-pki.md). The root CA stays offline; only the intermediate runs here.
+pki:
+  enabled: false
+  deploy: true              # run step-ca in this release (one pod, Badger database on a PVC); false = your own step-ca at `url`
+  url: ""                   # your own step-ca (deploy: false); must match one of its dnsNames
+  image: smallstep/step-ca:0.30.2
+  existingSecret: ""        # keys: ca.json, root_ca.crt, intermediate_ca.crt, intermediate_ca_key, password
+  provisionerSecret: ""     # keys: provisioner.key, kid (the JWK provisioner ICC issues and revokes with)
+  provisioner: icc
+  certDays: 365             # default validity of device certificates (max 730)
+  admins: []                # sign-in names allowed to issue and revoke; empty = everyone who can sign in
+  storage: 1Gi
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
 # ---------------------------------------------------------------- Kubernetes plumbing
 persistence:
   size: 2Gi

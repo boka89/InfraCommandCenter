@@ -2,6 +2,7 @@
 #   cp .env.example .env   # set ICC_ADMIN_PASSWORD at least
 #   docker compose up -d   # then open http://<host>:8080/
 # Optional extras:  docker compose --profile vaultwarden up -d
+#                   docker compose --profile pki up -d   (certificate authority for RADIUS, see docs/radius-pki.md)
 name: icc
 
 services:
@@ -16,6 +17,10 @@ services:
       - icc-data:/data
       # - ./users.yaml:/etc/icc/users.yaml:ro   # more local users (password hashes)
       # - ./ldap-ca.pem:/etc/icc/ldap-ca.pem:ro # private CA of your directory (ICC_LDAP_CA_FILE)
+      # PKI (profile pki): only the public root and the provisioner key, never the intermediate key
+      # - ./pki/root_ca.crt:/etc/icc/pki/root_ca.crt:ro
+      # - ./pki/provisioner.key:/etc/icc/pki/provisioner.key:ro
+      # - ./pki/provisioner.kid:/etc/icc/pki/provisioner.kid:ro
 
   victoriametrics:
     image: victoriametrics/victoria-metrics:v1.156.0
@@ -51,7 +56,24 @@ services:
     volumes:
       - vw-data:/data
 
+  ca:
+    # Certificate authority for RADIUS EAP-TLS (step-ca, one container, Badger database in ca-data).
+    # Create ./pki with: scripts/icc_pki_init.sh --name "<org>" --dns ca --public-url https://<icc host> --out <dir>
+    # then copy <dir>/cluster/* to ./pki/ and set the ICC_PKI_* lines in .env.
+    profiles: [pki]
+    image: smallstep/step-ca:0.30.2
+    restart: unless-stopped
+    command: [step-ca, --password-file, /home/step/secrets/password, /home/step/config/ca.json]
+    volumes:
+      - ca-data:/home/step/db
+      - ./pki/ca.json:/home/step/config/ca.json:ro
+      - ./pki/root_ca.crt:/home/step/certs/root_ca.crt:ro
+      - ./pki/intermediate_ca.crt:/home/step/certs/intermediate_ca.crt:ro
+      - ./pki/intermediate_ca_key:/home/step/secrets/intermediate_ca_key:ro
+      - ./pki/password:/home/step/secrets/password:ro
+
 volumes:
+  ca-data: {}
   icc-data: {}
   vm-data: {}
   vw-data: {}

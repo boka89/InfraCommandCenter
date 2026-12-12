@@ -2,6 +2,18 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [Unreleased]
+
+### Added
+- **PKI for RADIUS EAP-TLS (milestone 1, in development):** optional certificate authority ([docs/radius-pki.md](docs/radius-pki.md)).
+  - `scripts/icc_pki_init.sh` creates an offline RSA root, an RSA intermediate, a JWK provisioner for ICC and step-ca's `ca.json` (7-day CRL, client-auth-only device certificates with CRL and issuer URLs).
+  - Helm: `pki.enabled` deploys step-ca as one pod (`<release>-ca`, Badger database on a PVC) from `pki.existingSecret`; ICC gets the root and the provisioner key from `pki.provisionerSecret`. Compose: profile `pki`.
+  - New **Policy** menu: Certificate authority (root, intermediate, CRL) and Certificates (search, filters, revoke with reason and confirmation). New **RADIUS** tab on inventory devices: the device's certificates, sign a CSR, or generate a key + certificate as a password-protected `.p12` download (the key is not kept).
+  - Certificate records in the config repository (`pki/certs/<serial>.yaml`, one commit + changelog line per issue or revocation; no private keys). Every certificate carries `urn:icc:device:<id>`.
+  - Public, no sign-in: `/pki/root.crt`, `/pki/intermediate.crt`, `/pki/intermediate.crl` (cached on `/data/pki`, refreshed every 30 minutes and after each revocation); internal `/sd/pki/intermediate.crl` for RADIUS.
+  - `ICC_PKI_*` settings ([configuration.md](docs/configuration.md)); `ICC_PKI_ADMINS` limits who may issue and revoke. The image now includes the `openssl` CLI.
+  - Test: `tests/pki_test.py` (CI) against a fake step-ca.
+
 ## [0.5.2-beta] — 2026-12-12
 
 ### Changed

@@ -13,6 +13,7 @@ ICC is one container image (`ghcr.io/boka89/infracommandcenter`) with two proces
 | VictoriaMetrics | Bundled (`<release>-vm` StatefulSet / compose `victoriametrics`) or BYO Prometheus-compatible API | 8428 | Stores metrics and scrapes the blackbox exporter and your exporters | optional (no metrics without it) |
 | blackbox exporter | Bundled (`<release>-blackbox` / compose `blackbox`) | 9115 | HTTP, TCP and ICMP probes of inventory items | optional |
 | Grafana | Bundled (`monitoring.grafana.enabled`, served at `/grafana` on the ICC host) or BYO (`ICC_GRAFANA_URL`) | 3000 | Dashboards; public dashboards are embedded on Inventory › Dashboards | optional |
+| step-ca | Bundled (`pki.enabled`, `<release>-ca` StatefulSet, one pod) / compose profile `pki`, or BYO | 9000 | Certificate authority for RADIUS EAP-TLS: signs and revokes device certificates, generates the CRL ([radius-pki.md](radius-pki.md)) | optional |
 | Vaultwarden | Bundled (`vaultwarden.enabled` / compose profile `vaultwarden`) or your own vault | 8080 in the pod, Service port 80 | Password vault for people and the AI operator. ICC itself does not read it | optional |
 | Hermes Agent | BYO (`ICC_HERMES_URL`) or bundled, experimental (`ai.deploy.enabled`, `<release>-hermes` StatefulSet) | 8642 | AI operator: chat, Planner task execution, alarm Check & fix | optional (no AI features without it) |
 | Directory / IdP | Your LDAP/AD or OIDC provider | LDAPS / HTTPS | Sign-in | optional (local users work without) |
@@ -76,6 +77,7 @@ The container entrypoint (`docker/entrypoint.sh`) renders `/tmp/nginx/nginx.conf
 | Access: add or remove people, groups, toolsets | `access.yaml` + a line in `changelog.md` |
 | Networks: Adopt (controller → Git) | `networks.yaml` |
 | Networks: Push to UniFi | a line in `changelog.md` |
+| Policy / RADIUS tab: issue or revoke a certificate | `pki/certs/<serial>.yaml` + a line in `changelog.md` |
 
 The inventory, site structure and instance settings (`inventory.yaml`, `structure.yaml`, `icc.yaml`) are read-only in the UI: people change them in Git or ask the AI. The AI commits with a `Requested-by: <name> (<login>) via ICC` trailer; Changelog › Admin activity attributes commits to the accountable person (`ICC_AGENT_GIT_EMAIL` identifies the agent's own commits).
 
@@ -113,6 +115,7 @@ ICC is a client of the [Hermes Agent API server](https://github.com/NousResearch
 | Docs | Page tree, search, Mermaid, in-place editing | `docs/` in the config repository |
 | Hermes | AI chats with folders, status strip, run logs | Hermes Agent, `/data/chats`, `settings/hermes/` |
 | Access | Who can use the agent, what the agent can use | `access.yaml`, `access-status.yaml` |
+| Policy | Certificate authority (root, intermediate, CRL) and all device certificates with revoke; per device on Inventory › item › RADIUS | step-ca, `pki/certs/` |
 
 ## Security boundaries
 

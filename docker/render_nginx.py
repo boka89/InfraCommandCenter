@@ -123,6 +123,13 @@ http {{
         location = /healthz {{ auth_request off; access_log off; default_type text/plain; return 200 "ok\\n"; }}
         location ~ ^/(login\\.html|login\\.js|app\\.css|logo\\.svg|favicon\\.svg|favicon-32\\.png|apple-touch-icon\\.png)$ {{ auth_request off; add_header Cache-Control "no-cache"; }}
         location /fonts/ {{ auth_request off; expires 7d; add_header Cache-Control "public"; }}
+        # PKI: CA certificates and the CRL are public (written into every certificate as CDP / issuer URL)
+        location ~ ^/pki/(root\\.crt|intermediate\\.crt|intermediate\\.crl)$ {{
+            auth_request off;
+            limit_except GET {{ deny all; }}
+            proxy_pass http://{api}/papi/pki/public/$1;
+            proxy_set_header Cookie "";
+        }}
         location /icons/ {{ expires 1h; add_header Cache-Control "public"; try_files $uri @repoicons; }}
         location @repoicons {{
             rewrite ^/icons/(.*)$ /papi/icons/$1 break;
@@ -161,6 +168,7 @@ http {{
         listen {sd_port};
         server_name _;
         location = /sd/probes.json {{ proxy_pass http://{api}/papi/sd/probes; }}
+        location = /sd/pki/intermediate.crl {{ proxy_pass http://{api}/papi/pki/public/intermediate.crl; }}
         location = /healthz {{ default_type text/plain; return 200 "ok\\n"; }}
         location / {{ return 404; }}
     }}

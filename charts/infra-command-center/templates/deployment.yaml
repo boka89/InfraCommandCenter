@@ -14,7 +14,7 @@ spec:
     metadata:
       labels: {{- include "icc.selector" . | nindent 8 }}
       annotations:
-        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "extraEnv" "publicUrl") | sha256sum }}
+        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "extraEnv" "publicUrl" "pki") | sha256sum }}
     spec:
       # Kubernetes would inject ICC_PORT=tcp://... etc. for a Service named "icc": keep the ICC_* namespace clean
       enableServiceLinks: false
@@ -109,6 +109,16 @@ spec:
             {{- with .Values.docs.dir }}
             - {name: ICC_DOCS_DIR, value: {{ . | quote }}}
             {{- end }}
+            {{- if .Values.pki.enabled }}
+            {{- if not .Values.pki.provisionerSecret }}{{ fail "pki.provisionerSecret is required (create it with scripts/icc_pki_init.sh)" }}{{ end }}
+            - {name: ICC_PKI_URL, value: {{ include "icc.pkiUrl" . | quote }}}
+            - {name: ICC_PKI_ROOT_FILE, value: /etc/icc/pki/root_ca.crt}
+            - {name: ICC_PKI_PROVISIONER, value: {{ .Values.pki.provisioner | quote }}}
+            - {name: ICC_PKI_PROVISIONER_KID_FILE, value: /etc/icc/pki-provisioner/kid}
+            - {name: ICC_PKI_PROVISIONER_KEY_FILE, value: /etc/icc/pki-provisioner/provisioner.key}
+            - {name: ICC_PKI_CERT_DAYS, value: {{ .Values.pki.certDays | quote }}}
+            - {name: ICC_PKI_ADMINS, value: {{ join "," .Values.pki.admins | quote }}}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -129,6 +139,10 @@ spec:
             {{- if and (has "ldap" .Values.auth.providers) .Values.auth.ldap.caConfigMap }}
             - {name: ldap-ca, mountPath: /etc/icc/ldap, readOnly: true}
             {{- end }}
+            {{- if .Values.pki.enabled }}
+            - {name: pki-root, mountPath: /etc/icc/pki, readOnly: true}
+            - {name: pki-provisioner, mountPath: /etc/icc/pki-provisioner, readOnly: true}
+            {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: {{ $full }}-data}
@@ -137,6 +151,12 @@ spec:
         {{- with .Values.auth.local.usersSecret }}
         - name: users
           secret: {secretName: {{ . }}}
+        {{- end }}
+        {{- if .Values.pki.enabled }}
+        - name: pki-root
+          secret: {secretName: {{ required "pki.existingSecret is required" .Values.pki.existingSecret }}, items: [{key: root_ca.crt, path: root_ca.crt}]}
+        - name: pki-provisioner
+          secret: {secretName: {{ .Values.pki.provisionerSecret }}, defaultMode: 0440}
         {{- end }}
         {{- if and (has "ldap" .Values.auth.providers) .Values.auth.ldap.caConfigMap }}
         - name: ldap-ca

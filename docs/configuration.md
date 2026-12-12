@@ -60,6 +60,21 @@ See [auth.md](auth.md): `ICC_AUTH_PROVIDERS` (default `local`), `ICC_ADMIN_USER`
 | `ICC_DOCS_DIR` | Repo-relative folder of the integrated docs (default `<config path>/docs`) |
 | `ICC_DOCS_URL` | Legacy: external MkDocs site whose `search/search_index.json` is searched when the repo has no docs folder |
 
+### PKI (certificate authority for RADIUS EAP-TLS)
+
+See [radius-pki.md](radius-pki.md). Without `ICC_PKI_URL` the Policy menu and the RADIUS tab are hidden.
+
+| Variable | Meaning |
+|---|---|
+| `ICC_PKI_URL` | step-ca URL, e.g. `https://icc-ca.icc.svc.cluster.local:9000`. Must use one of the CA's `dnsNames` |
+| `ICC_PKI_ROOT_FILE` | Root CA certificate (PEM): trust for step-ca's TLS, and served at `/pki/root.crt` |
+| `ICC_PKI_PROVISIONER` | JWK provisioner name in `ca.json` (default `icc`) |
+| `ICC_PKI_PROVISIONER_KID`, `ICC_PKI_PROVISIONER_KID_FILE` | Its key id (thumbprint), as a value or a file |
+| `ICC_PKI_PROVISIONER_KEY_FILE` | Its private key (EC P-256, PEM). ICC signs 5-minute one-time tokens with it to issue and revoke |
+| `ICC_PKI_CERT_DAYS` | `365` (default): validity of device certificates; the form allows 1–730 days |
+| `ICC_PKI_ADMINS` | Comma-separated sign-in names allowed to issue and revoke. Empty (default): everyone who can sign in |
+| `ICC_PKI_CRL_REFRESH_S` | `1800` (default): how often ICC fetches the CRL and CA certificates from step-ca (also right after every revocation) |
+
 ## The configuration repository
 
 ```

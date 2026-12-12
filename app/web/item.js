@@ -1,4 +1,4 @@
-/* ICC — one page per device or service (Inventory › item): Details · Metrics · Alarms · Changes · Docs.
+/* ICC — one page per device or service (Inventory › item): Details · Metrics · Alarms · Changes · Docs (· RADIUS, policy.js).
    Route #/item?id=<inventory id>&t=<tab>. Inventory and monitoring meet here: what it is, how it is doing, what went wrong, what changed. */
 (() => {
   const C = { charts: {}, docs: {}, runs: null, runsAt: 0 };
@@ -179,10 +179,12 @@
     const { it, node } = find(p.id || "");
     if (!it) return `<div class="card"><div class="empty">No inventory item <code>${esc(p.id || "")}</code>. <a href="#/devices">Back to the inventory</a></div></div>`;
     const st = node ? nodeStatus(it) : svcStatus(it), al = itemAlarms(it.id), lv = levelOf(al), ch = itemChanges(it).length;
-    const tab = ["details", "metrics", "alarms", "changes", "docs"].includes(p.t) ? p.t : "details";
-    const tabs = [["details", "Details"], ["metrics", "Metrics"], ["alarms", `Alarms${al.length ? ` <span class="pill ${lv >= 2 ? "bad" : "warn"}">${al.length}</span>` : ""}`], ["changes", `Changes${ch ? ` <span class="faint">${ch}</span>` : ""}`], ["docs", "Docs"]];
+    const radius = !!(node && window.ICCPki && window.ICCPki.enabled());
+    const tab = ["details", "metrics", "alarms", "changes", "docs", ...(radius ? ["radius"] : [])].includes(p.t) ? p.t : "details";
+    const tabs = [["details", "Details"], ["metrics", "Metrics"], ["alarms", `Alarms${al.length ? ` <span class="pill ${lv >= 2 ? "bad" : "warn"}">${al.length}</span>` : ""}`], ["changes", `Changes${ch ? ` <span class="faint">${ch}</span>` : ""}`], ["docs", "Docs"], ...(radius ? [["radius", "RADIUS"]] : [])];
     const back = node ? (it.k8s ? ["k8s", "Kubernetes"] : ["devices", "Devices"]) : ["services", "Services"];
-    const body = tab === "metrics" ? metrics(it, node, p) : tab === "alarms" ? alarmsTab(it) : tab === "changes" ? changesTab(it) : tab === "docs" ? docsTab(it) : details(it, node, st);
+    const body = tab === "metrics" ? metrics(it, node, p) : tab === "alarms" ? alarmsTab(it) : tab === "changes" ? changesTab(it) : tab === "docs" ? docsTab(it)
+      : tab === "radius" ? window.ICCPki.itemTab(it) : details(it, node, st);
     return `<div class="crumbs"><a href="#/${back[0]}">Inventory › ${back[1]}</a></div>
       <div class="ic-head">${it.logo ? logoImg(it.logo, "lg md", it.name) : ""}${dot(st.s, st.why.join(", ") || st.s)}<h1>${esc(it.name)}</h1>
         ${sitePill(it.site)}<span class="pill">${node ? esc(typeName(it.type)) : esc(it.category || "service")}</span>${it.expect === "stopped" ? '<span class="pill idle">expected stopped</span>' : ""}${lvlChip(lv, lv ? undefined : "")}

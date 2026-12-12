@@ -152,6 +152,7 @@ h3 { font: 600 12px/1.3 var(--cond); margin: 0 0 8px; color: var(--muted); text-
 .pill.site { color: var(--fg); }
 .pill.site::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--sc, #64748b); }
 body.no-agent [data-fix], body.no-agent #t-exec { display: none; }
+body.no-pki .nav-policy { display: none; }
 .login-alt { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: 12px; margin: 4px 0; }
 .login-alt::before, .login-alt::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
 [hidden] { display: none !important; }
@@ -874,3 +875,8 @@ button.acc-confirm { background: #d93a3a; color: #fff; border: 1px solid #d93a3a
 .acc-more { margin-top: 10px; } .acc-more summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .acc-fixed { table-layout: fixed; } .acc-fixed .acc-who { max-width: none; } .acc-fixed td.num { white-space: normal; }
 .acc-tbl .acc-confirm + .ghost { margin-top: 4px; }
+/* Policy (PKI) */
+.pki-form textarea { width: 100%; font-size: 12.5px; color: var(--fg); background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 8px 10px; margin-top: 10px; resize: vertical; }
+.pki-form .seg { margin-bottom: 2px; }
+.pki-note { margin-bottom: 10px; font-size: 13px; }
+.acc-tbl select[data-pki-reason] { font: 400 12.5px/1.4 var(--font); color: var(--fg); background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 2px 6px; }

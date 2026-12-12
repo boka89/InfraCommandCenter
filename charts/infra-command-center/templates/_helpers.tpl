@@ -44,3 +44,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "icc.publicUrl" -}}
 {{- if .Values.publicUrl -}}{{ .Values.publicUrl | trimSuffix "/" }}{{- else if .Values.ingress.enabled -}}https://{{ .Values.ingress.host }}{{- end -}}
 {{- end }}
+
+{{/* step-ca URL ICC talks to: BYO first, else the bundled one (must be one of the CA's dnsNames, see scripts/icc_pki_init.sh) */}}
+{{- define "icc.pkiUrl" -}}
+{{- if .Values.pki.url -}}{{ .Values.pki.url | trimSuffix "/" }}{{- else -}}https://{{ include "icc.fullname" . }}-ca.{{ .Release.Namespace }}.svc.cluster.local:9000{{- end -}}
+{{- end }}
