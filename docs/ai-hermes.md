@@ -26,6 +26,12 @@ Each prompt includes who asked, the location of the configuration repository and
 
 Optional: create a Hermes webhook route (deliver-only) for your chat platform and set `ICC_NOTIFY_URL` / `ICC_NOTIFY_SECRET`. ICC then posts "task started / finished" notices there.
 
+## Recommended setup for small businesses
+
+1. **Run Hermes on a dedicated VM, not inside the ICC container.** Hermes needs shell, SSH and Kubernetes access to the systems it manages, and its own gateway, session store and cron jobs live in its home directory. A small VM (1–2 vCPU, 2–4 GB RAM is plenty) with SSH reachability to your hosts is the better-tested setup. Point ICC at it with `ICC_HERMES_URL`, and give the VM write access to the configuration repository.
+2. **Use an LLM aggregator such as [OpenRouter](https://openrouter.ai/) for the model provider.** One API key gives you a choice of models from many vendors, so you can pick per job and switch without reconfiguring anything. Set `OPENROUTER_API_KEY` in the Hermes environment (in the Helm deploy path: `ai.deploy.envSecret`).
+3. **Start with a GLM model (for example GLM 5.3).** Good quality-for-price ratio for agent work: strong at instruction following and tool use at a fraction of frontier-model pricing, which matters because an AI operator burns many tokens per day. Try a small fast variant for routine chats and keep the bigger one for alarm diagnosis and Planner execution.
+
 ## Deploy Hermes with ICC (experimental)
 
 `ai.deploy.enabled=true` in the Helm chart runs the `nousresearch/hermes-agent` image as a StatefulSet next to ICC, with the API server enabled and a generated key shared with ICC. Put your model provider credentials in a Secret and reference it in `ai.deploy.envSecret`, for example:
