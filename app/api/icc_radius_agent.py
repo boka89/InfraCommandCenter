@@ -3,8 +3,8 @@
 
 - pulls the policy bundle from ICC's internal listener every ICC_RADIUS_POLL_S (ETag), keeps the last good copy in
   ICC_RADIUS_STATE_DIR, so logins keep working while ICC or Git is down
-- writes the files FreeRADIUS reads (ICC_RADIUS_RUN_DIR): clients.conf (NAS secrets from ICC_RADIUS_NAS_SECRETS_DIR,
-  never from the bundle), ca.pem, and the server certificate it gets from ICC (key generated here, renewed at 2/3 of
+- writes the files FreeRADIUS reads (ICC_RADIUS_RUN_DIR): clients.conf (NAS secrets typed in ICC come in the
+  token-protected bundle; otherwise the key named in radius.yaml is read from ICC_RADIUS_NAS_SECRETS_DIR), ca.pem, and the server certificate it gets from ICC (key generated here, renewed at 2/3 of
   its lifetime)
 - answers FreeRADIUS' post-auth call (EAP-TLS and MAB, iPSK included) on ICC_RADIUS_LISTEN (rlm_rest, JSON) with the decision from icc_radius_policy
 - sends login events and its health to ICC; serves Prometheus metrics on ICC_RADIUS_METRICS_LISTEN
@@ -110,12 +110,14 @@ def render_clients(bundle):
     out, missing = ["# Written by the ICC RADIUS agent from the policy bundle. Do not edit."], []
     for n in bundle.get("nas") or []:
         key = str(n.get("secret") or "")
-        try:
-            secret = open(os.path.join(NAS_DIR, key)).read().strip() if re.fullmatch(r"[A-Za-z0-9._-]{1,63}", key) else ""
-        except OSError:
-            secret = ""
+        secret = str(n.get("sharedSecret") or "")  # typed in ICC (Policy > Network devices), else the mounted Secret's key
         if not secret:
-            missing.append(key or n.get("device", ""))
+            try:
+                secret = open(os.path.join(NAS_DIR, key)).read().strip() if re.fullmatch(r"[A-Za-z0-9._-]{1,63}", key) else ""
+            except OSError:
+                secret = ""
+        if not secret:
+            missing.append(str(n.get("device") or key))  # ICC names the device in the RADIUS servers list
             continue
         dev = re.sub(r"[^A-Za-z0-9._-]", "", str(n.get("device") or ""))
         ip = str(n.get("ip") or "")

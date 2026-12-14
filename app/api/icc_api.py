@@ -26,7 +26,7 @@ import icc_pki
 import icc_radius
 import icc_radius_policy
 
-VERSION = os.environ.get("ICC_VERSION", "0.6.0-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.6.1-beta")
 E = os.environ.get
 
 
@@ -1241,8 +1241,11 @@ def netgroups_view(sess):
     devs = _net_devices()
     ids = {d["id"] for d in devs}
     assign = _groups_assign(raw.get("devices"), ids, {g["id"] for g in groups})
+    stored = icc_radius.nas_secrets_load()
+    # the shared secret itself never leaves ICC in a view: secretSet says it is there, /papi/netgroups/secret shows it
+    nas = [dict(n, secretSet=bool(stored.get(n["device"]))) for n in _net_nas()]
     return {"canManage": icc_pki.can_manage(sess["u"]), "file": rp("netgroups.yaml"), "groups": groups,
-            "assign": assign, "devices": devs, "overrides": _net_overrides(), "nas": _net_nas(),
+            "assign": assign, "devices": devs, "overrides": _net_overrides(), "nas": nas,
             "sites": sorted({d["site"] for d in devs if d["site"]})}
 
 
@@ -1265,7 +1268,18 @@ def netgroups_save(sess, b):
     nas = b.get("nas")
     if nas is None:
         nas = _net_nas()
+    # a shared secret typed here goes to the data volume, never to Git; radius.yaml then keeps the default key name (the
+    # device id), so a secret typed into the older "secret name" field leaves the current radius.yaml
+    new_secrets = {}
+    for x in nas if isinstance(nas, list) else []:
+        v = x.get("sharedSecret") if isinstance(x, dict) else None
+        if isinstance(v, str) and v:
+            dev = str(x.get("device") or "")
+            icc_radius.nas_secret_check(dev, v)
+            new_secrets[dev] = v
+            x["secret"] = ""
     nas_val = icc_radius.validate_nas(nas, inventory()["nodes"])
+    keep = {n["device"] for n in nas_val}
     for attempt in (1, 2):
         with git_lock:
             repo_sync(force=True)
@@ -1284,6 +1298,10 @@ def netgroups_save(sess, b):
             changelog_add(sess, "Network devices: groups, overrides and NAS clients updated (via ICC).")
             if commit_push(sess, f"netgroups: groups, overrides and NAS clients updated (by {sess['u']} via ICC)",
                            [rp("netgroups.yaml"), rp("radius.yaml"), rp("changelog.md")]):
+                if new_secrets or set(icc_radius.nas_secrets_load()) - keep:
+                    icc_radius.nas_secrets_set(new_secrets, keep)
+                    if new_secrets:
+                        log("radius", "NAS shared secret set for", ", ".join(sorted(new_secrets)), "by", sess["u"])
                 return netgroups_view(sess)
     raise RuntimeError("Git push failed twice, try again.")
 
@@ -1352,7 +1370,7 @@ def radius_bundle():
     """compiled view for the agents (call with git_lock held); cached per Git HEAD + CA/CRL files"""
     key = (_git("rev-parse", "HEAD", check=False).strip(),
            *(os.path.getmtime(os.path.join(icc_pki.cache_dir(), n)) if os.path.exists(os.path.join(icc_pki.cache_dir(), n)) else 0
-             for n in ("intermediate.crl", "root.crt", "intermediate.crt")), icc_radius.psk_mtime())
+             for n in ("intermediate.crl", "root.crt", "intermediate.crt")), icc_radius.psk_mtime(), icc_radius.nas_secrets_mtime())
     if _rb_cache.get("key") == key:
         return copy.deepcopy(_rb_cache["val"])
     der = icc_pki.cached("intermediate.crl")
@@ -1368,7 +1386,8 @@ def radius_bundle():
     renew = sorted(os.path.basename(f) for f in os.listdir(os.path.join(fp("pki"), "renew"))) \
         if os.path.isdir(os.path.join(fp("pki"), "renew")) else []
     val = icc_radius.build_bundle(radius_cfg(), radius_devcfg(), radius_devices(), pki_records(), crl, ca, nm, renew,
-                                  egroups=_endpoint_groups(), ngroups=_safe_groups(ng.get("groups")), psk=icc_radius.psk_load())
+                                  egroups=_endpoint_groups(), ngroups=_safe_groups(ng.get("groups")), psk=icc_radius.psk_load(),
+                                  nas_secrets=icc_radius.nas_secrets_load())
     _rb_cache.update(key=key, val=val)
     return copy.deepcopy(val)
 
@@ -1407,6 +1426,11 @@ def radius_ordered(raw):
     return out
 
 
+def _nas_public(n):
+    """a NAS client for the RADIUS policy pages: no secret and no secret key name (Network devices edits those)"""
+    return {"device": n["device"], "ip": n["ip"], "secretSet": bool(icc_radius.nas_secrets_load().get(n["device"]))}
+
+
 def radius_view(sess, device=""):
     cfg, dc = radius_cfg(), radius_devcfg()
     devs = radius_devices()
@@ -1420,6 +1444,19 @@ def radius_view(sess, device=""):
            "profiles": profiles}
     _, etag = radius_bundle()
     out["agents"] = icc_radius.agents(etag)
+    # the agents report the NAS clients they have no shared secret for (device ids; agents before 0.6.1: key names)
+    names = {d["id"]: d["name"] for d in ng["devices"]}
+    bykey = {n["secret"]: n["device"] for n in cfg["nasClients"]}
+    for a in out["agents"]:
+        miss = []
+        for m in a.get("missingSecrets") or []:
+            dev = m if any(n["device"] == m for n in cfg["nasClients"]) else bykey.get(m, "")
+            if dev and dev not in [x["device"] for x in miss]:
+                miss.append({"device": dev, "name": names.get(dev) or (devs.get(dev) or {}).get("name") or dev})
+            elif not dev:
+                miss.append({"device": "", "name": "a NAS client no longer in radius.yaml"})
+        a["missingSecrets"] = len(a.get("missingSecrets") or [])
+        a["missingNas"] = miss
     if device:
         if device not in devs:
             raise LookupError("No such device.")
@@ -1429,12 +1466,13 @@ def radius_view(sess, device=""):
         ag = next((a for a in icc_radius.agents("") if a.get("name") == device or a.get("agent") == device), None)
         if ag:
             out["agent"] = {"name": ag.get("name"), "online": ag.get("online"), "serverCertNotAfter": ag.get("serverCertNotAfter") or ""}
-        out["nas"] = next((n for n in cfg["nasClients"] if n["device"] == device), None)
+        out["nas"] = next((_nas_public(n) for n in cfg["nasClients"] if n["device"] == device), None)
         out["events"] = icc_radius.read_events(device, 20)
         out["nasEvents"] = icc_radius.read_events("", 2000) if out["nas"] else []
         out["nasEvents"] = [e for e in out["nasEvents"] if e.get("nas") == device][:20]
         return out
-    out.update({k: cfg[k] for k in ("defaults", "nasClients", "policySets")})
+    out.update({k: cfg[k] for k in ("defaults", "policySets")})
+    out["nasClients"] = [_nas_public(n) for n in cfg["nasClients"]]
     out["devices"] = {k: {"name": v["name"], "type": v["type"], "site": v["site"], "kind": v["kind"], **({"mac": v["mac"]} if v.get("mac") else {})}
                       for k, v in devs.items()}
     out["deviceSettings"] = dc["devices"]
@@ -1524,6 +1562,17 @@ def radius_save(sess, b):
                 log("radius", ", ".join(secs), "by", sess["u"])
                 return radius_view(sess)
     raise RuntimeError("Git push failed twice, try again.")
+
+
+def nas_secret_reveal(sess, b):
+    if not icc_pki.can_manage(sess["u"]):
+        raise PermissionError("Only PKI administrators can read NAS shared secrets.")
+    dev = str(b.get("device") or "")
+    v = icc_radius.nas_secrets_load().get(dev)
+    if not v:
+        raise ValueError("This device has no shared secret stored in ICC.")
+    log("radius", "NAS shared secret of", dev, "shown to", sess["u"])
+    return {"device": dev, "secret": v}
 
 
 def radius_psk_reveal(sess, b):
@@ -3441,9 +3490,9 @@ class H(BaseHTTPRequestHandler):
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
                 except RuntimeError as ex:
                     return self.send(502, {"error": str(ex)})
-            if p == "/papi/netgroups":
+            if p in ("/papi/netgroups", "/papi/netgroups/secret"):
                 try:
-                    return self.send(200, netgroups_save(s, b))
+                    return self.send(200, nas_secret_reveal(s, b) if p.endswith("/secret") else netgroups_save(s, b))
                 except PermissionError as ex:
                     return self.send(403, {"error": str(ex)})
                 except ValueError as ex:

@@ -192,7 +192,7 @@ def main():
         st, e, _ = call("POST", "/papi/radius/save", {"section": "nasClients", "value": [{"device": "no-such", "ip": "127.0.0.1"}]})
         check("NAS must be an inventory device", st == 400, (st, e))
         st, v, _ = call("POST", "/papi/radius/save", {"section": "nasClients", "value": [{"device": "ap01-hq", "ip": "127.0.0.1", "secret": "ap01-hq"}]})
-        check("save NAS clients", st == 200 and v["nasClients"] == [{"device": "ap01-hq", "ip": "127.0.0.1", "secret": "ap01-hq"}], (st, v))
+        check("save NAS clients (the view shows no secret key)", st == 200 and v["nasClients"] == [{"device": "ap01-hq", "ip": "127.0.0.1", "secretSet": False}], (st, v))
         profiles = [{"id": "nas-deny", "name": "No NAS boxes", "action": "reject"},
                     {"id": "srv", "name": "Servers", "action": "accept", "vlan": 20, "filterId": "srv-acl", "sessionTimeout": 7200},
                     {"id": "iot", "name": "IoT VLAN", "action": "accept", "vlan": 40},
@@ -344,6 +344,43 @@ def main():
             check("metrics port does not answer decisions", ex.code == 404)
         m = urllib.request.urlopen(f"http://127.0.0.1:{AGENT_PORT + 10}/metrics", timeout=5).read().decode()
         check("agent metrics", 'icc_radius_logins_total{agent="radius-0",decision="accept"} 2' in m, m)
+
+        # NAS shared secrets typed in ICC (0.6.1): data volume, bundle, agent; the RADIUS servers list names the NAS without one
+        NAS_PW = "Sw1tch-Shared-S3cret"
+        st, ng, _ = call("GET", "/papi/netgroups")
+        nas_in = [{"device": "ap01-hq", "ip": "127.0.0.1", "secret": "ap01-hq"}, {"device": "sw01-hq", "ip": "10.10.0.2", "sharedSecret": NAS_PW},
+                  {"device": "fw01-hq", "ip": "10.10.0.1", "secret": "fw01-hq"}]
+        st, e, _ = call("POST", "/papi/netgroups", {"groups": ng["groups"], "assign": ng["assign"], "overrides": ng["overrides"],
+                                                   "nas": [dict(nas_in[1], sharedSecret="short")]})
+        check("NAS secret: too short -> 400", st == 400, (st, e))
+        st, ng2, _ = call("POST", "/papi/netgroups", {"groups": ng["groups"], "assign": ng["assign"], "overrides": ng["overrides"], "nas": nas_in})
+        check("NAS secret: saved, the view only says it is set", st == 200 and NAS_PW not in json.dumps(ng2)
+              and {n["device"]: n["secretSet"] for n in ng2["nas"]} == {"ap01-hq": False, "sw01-hq": True, "fw01-hq": False}, (st, ng2.get("nas")))
+        y = open(os.path.join(repo, "radius.yaml")).read()
+        nf = os.path.join(data, "radius-nas-secrets.json")
+        check("NAS secret: not in Git, on the data volume (0600)", NAS_PW not in y and "sw01-hq" in y
+              and json.load(open(nf)) == {"sw01-hq": NAS_PW} and oct(os.stat(nf).st_mode & 0o777) == "0o600", y)
+        st, k, _ = call("POST", "/papi/netgroups/secret", {"device": "sw01-hq"})
+        check("NAS secret: shown on request", st == 200 and k["secret"] == NAS_PW, (st, k))
+        st, k, _ = call("POST", "/papi/netgroups/secret", {"device": "fw01-hq"})
+        check("NAS secret: none stored -> 400", st == 400, (st, k))
+        st, bnd, _ = call("GET", "/papi/sd/radius/bundle", headers=auth)
+        check("NAS secret: in the bundle", {n["device"]: n.get("sharedSecret") for n in bnd["nas"]} == {"ap01-hq": None, "sw01-hq": NAS_PW, "fw01-hq": None}, bnd["nas"])
+        for _ in range(60):
+            cc = open(os.path.join(run, "clients.conf")).read()
+            if "client sw01-hq" in cc:
+                break
+            time.sleep(0.5)
+        check("agent: clients.conf with the secret typed in ICC", f'"{NAS_PW}"' in cc and '"testing123"' in cc and "client fw01-hq" not in cc, cc)
+        miss = []
+        for _ in range(40):
+            st, v, _ = call("GET", "/papi/radius")
+            miss = next((a.get("missingNas") for a in v.get("agents") or [] if a["name"] == "radius-0"), [])
+            if miss:
+                break
+            time.sleep(0.5)
+        check("RADIUS servers: names the NAS without a secret", miss == [{"device": "fw01-hq", "name": "FW01-HQ"}]
+              and NAS_PW not in json.dumps(v) and all("secret" not in n for n in v["nasClients"]), (miss, v.get("nasClients")))
 
         # real EAP-TLS through FreeRADIUS
         have = shutil.which("freeradius") or shutil.which("radiusd")

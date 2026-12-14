@@ -210,8 +210,8 @@
       <div class="ise-frow"><label>ACL (Filter-ID)</label><input data-bv="${q}.filterId" value="${esc(p.filterId || "")}" placeholder="ACL name on the switch / WLC"></div>
       <div class="ise-frow"><label>Reauthentication</label><input data-bn="${q}.sessionTimeout" inputmode="numeric" value="${esc(p.sessionTimeout || "")}" placeholder="Session-Timeout in seconds (60–604800)" style="max-width:280px"></div>
       <div class="ise-frow"><label>Identity PSK</label><div><label class="pill${p.psk ? " on" : ""}"><input type="checkbox" data-bc="${q}.psk" ${p.psk ? "checked" : ""}> iPSK: send this PSK for the SSID</label>
-        ${p.psk ? `<div class="acc-add"><input type="${R.shown[p.id] ? "text" : "password"}" autocomplete="new-password" data-bv="${q}.pskValue" value="${esc(p.pskValue || (R.shown[p.id] || ""))}" placeholder="${p.pskSet ? "set — type a new one to change it" : "the Wi-Fi passphrase, 8–63 characters"}" style="max-width:320px">
-          ${p.pskSet ? `<button class="ghost sm" type="button" data-rp-show="${esc(p.id)}">${R.shown[p.id] ? "Hide" : "Show"}</button>` : ""}</div>
+        ${p.psk ? `<div class="acc-add">${ICCSecret.input({ key: (p.pskValue ? "psknew:" : "psk:") + p.id, attrs: `data-bv="${q}.pskValue" style="max-width:320px"`, value: p.pskValue || "",
+            fetch: p.pskSet && !p.pskValue ? "psk" : "", placeholder: p.pskSet ? "set, type a new one to change it" : "the Wi-Fi passphrase, 8–63 characters" })}</div>
           <div class="faint acc-hint">For an SSID in iPSK / MPSK mode with MAC filtering: the controller asks RADIUS with the client MAC (MAB) and uses this passphrase for that client.</div>` : ""}</div></div>` : ""}
       </div><div class="ise-attrs"><h3>Attributes Details</h3><pre class="mono">${esc(profAttrs(p).join("\n"))}</pre></div></div>`;
   }
@@ -238,10 +238,19 @@
         <td>${a.online ? '<span class="pill ok">online</span>' : `<span class="pill bad">last seen ${esc(when(a.seenAt))}</span>`}${a.bundleError ? `<div class="sub acc-hint">${esc(a.bundleError)}</div>` : ""}</td>
         <td>${a.current ? '<span class="pill ok">current</span>' : '<span class="pill warn">updating</span>'}</td>
         <td>${esc(when(a.crlNextUpdate))}</td><td>${esc(when(a.serverCertNotAfter))}${d.canManage ? ` <button class="ghost sm" data-rad-renew="${esc(a.name)}" ${R.busy ? "disabled" : ""} title="Have this RADIUS pod re-key itself and get a new certificate">${R.busy === "renew" ? "Renewing…" : "Renew"}</button>` : ""}</td>
-        <td>${a.nasClients ?? "—"}${(a.missingSecrets || []).length ? ` <span class="pill warn" title="Secret keys missing in the NAS secret: ${esc(a.missingSecrets.join(", "))}">${a.missingSecrets.length} without secret</span>` : ""}</td>
+        <td>${a.nasClients ?? "—"}${(a.missingNas || []).length ? ` <span class="pill warn">${a.missingNas.length} without a shared secret</span>` : ""}</td>
         <td class="faint">${a.accepts || 0} accepted · ${a.rejects || 0} rejected</td></tr>`).join("")}</tbody></table>`
       : `<div class="empty">${d.enabled ? "No RADIUS server has reported yet." : "The RADIUS servers are not deployed (radius.enabled in the Helm values). You can prepare the policy and NAS clients now."}</div>`;
-    return `<div class="card"><div class="title"><h2>RADIUS servers</h2><span class="faint">certificate name <span class="mono">${esc(d.serverName || "—")}</span></span></div>${body}</div>`;
+    /* the NAS clients a RADIUS server has no shared secret for, by name (they cannot send requests to it) */
+    const miss = new Map();
+    for (const a of rows) for (const m of a.missingNas || []) { const k = m.device || m.name; if (!miss.has(k)) miss.set(k, { ...m, servers: [] }); miss.get(k).servers.push(a.name); }
+    const warn = miss.size ? `<div class="card nas-miss" role="alert"><div class="title"><h2>${miss.size} NAS device${miss.size === 1 ? " has" : "s have"} no shared secret</h2></div>
+      <p class="muted acc-note" style="margin-top:0">The RADIUS servers ignore requests from ${miss.size === 1 ? "this device" : "these devices"} until a shared secret is set. Set it on Network devices (Edit, Shared secret); it is kept out of Git.</p>
+      <table class="tbl acc-tbl"><thead><tr><th>NAS device</th><th>Missing on</th><th></th></tr></thead><tbody>${[...miss.values()].map((m) => `<tr>
+        <td class="acc-who">${m.device ? `<a href="#/item?id=${encodeURIComponent(m.device)}&t=radius"><b>${esc(m.name)}</b></a><div class="sub mono">${esc(m.device)}</div>` : esc(m.name)}</td>
+        <td class="mono">${m.servers.length === rows.length && rows.length > 1 ? "all servers" : esc(m.servers.join(", "))}</td>
+        <td class="num">${m.device && d.canManage ? `<a class="btn-link" href="#/netdev?edit=${encodeURIComponent(m.device)}">Set the shared secret</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` : "";
+    return `${warn}<div class="card"><div class="title"><h2>RADIUS servers</h2><span class="faint">certificate name <span class="mono">${esc(d.serverName || "—")}</span></span></div>${body}</div>`;
   }
   function serversView(d) {
     const df = R.defs || (R.defs = clone(d.defaults));
@@ -300,7 +309,8 @@
           <button class="ghost sm" data-rad-renew="${esc(d.agent.name)}" ${R.busy ? "disabled" : ""} title="Have this RADIUS pod re-key itself and get a new certificate">${R.busy === "renew" ? "Renewing…" : "Renew now"}</button></div>
           <dl class="kv"><dt>Valid until</dt><dd>${esc((d.agent.serverCertNotAfter || "").slice(0, 10) || "—")}</dd><dt>Server</dt><dd class="mono">${esc(d.agent.name)}</dd><dt>Online</dt><dd>${d.agent.online ? "yes" : "no"}</dd></dl></div>` : ""}
       ${d.nas ? `<div class="card" style="margin-top:14px"><div class="title"><h2>NAS client</h2><a href="#/netdev">Network devices</a></div>
-        <dl class="kv"><dt>Source</dt><dd class="mono">${esc(d.nas.ip)}</dd><dt>Secret name</dt><dd class="mono">${esc(d.nas.secret)}</dd></dl>
+        <dl class="kv"><dt>Source</dt><dd class="mono">${esc(d.nas.ip)}</dd><dt>Shared secret</dt><dd>${d.nas.secretSet ? ICCSecret.text({ key: "nas:" + d.nas.device, fetch: d.canManage ? "nas" : "" })
+          : `<span class="faint">not stored in ICC (read from the RADIUS pods' NAS Secret, if there)</span> · <a href="#/netdev?edit=${encodeURIComponent(d.nas.device)}">set it</a>`}</dd></dl>
         <h3>Last requests through this device</h3>${evTable(d.nasEvents || [], ["device"])}</div>` : ""}
       <div class="card" style="margin-top:14px"><div class="title"><h2>Last logins</h2><a href="#/log">All logins</a></div>${evTable(d.events || [], [])}</div>`;
   }
@@ -317,11 +327,7 @@
     R.busy = ""; rerender();
     return R.err;
   }
-  async function showPsk(id) {
-    if (R.shown[id]) { delete R.shown[id]; return rerender(); }
-    try { R.shown[id] = (await papi("POST", "/radius/psk", { profile: id })).psk; } catch (e) { R.err = e.message; }
-    rerender();
-  }
+  ICCSecret.fetchers.psk = async (key) => (await papi("POST", "/radius/psk", { profile: key.replace(/^psk:/, "") })).psk;
 
   /* ---------- state binding: data-bv (value), data-bn (number), data-bc (checkbox), data-bl (checkbox in a list), data-bs (comma list) ---------- */
   const root = () => ({ sets: R.sets, profs: R.profs });
@@ -368,7 +374,6 @@
     else if (ds.rpEdit) toggle(`prof:${ds.rpEdit}`);
     else if (ds.rpDup) { const j = +ds.rpDup, p = clone(R.profs[j]); const taken = new Set([...R.profs.map((x) => x.id), "permit", "deny"]); p.id = slug(p.id + "-copy", taken, "profile"); p.name = `${p.name} (copy)`; delete p.pskSet; R.profs.splice(j + 1, 0, p); R.edit = `prof:${j + 1}`; }
     else if (ds.rpDel) { R.profs.splice(+ds.rpDel, 1); R.edit = ""; }
-    else if (ds.rpShow) return showPsk(ds.rpShow);
     rerender();
   });
   document.addEventListener("submit", (e) => {
