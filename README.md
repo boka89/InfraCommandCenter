@@ -1,6 +1,6 @@
 # Infra Command Center (ICC)
 
-ICC is a self-hosted, AI-first command center for the infrastructure of a small or medium business. One small container (nginx + a Python API) shows one organisation's inventory, sites, live health, alarms, Kubernetes state, networks (IPAM), plans, changes and documentation. Its "database" is a Git repository you own: configuration is plain YAML/Markdown, and every edit made in the UI is a commit. An AI operator ([Hermes Agent](https://github.com/NousResearch/hermes-agent)) can be connected to chat with, execute Planner tasks and fix alarms through the same repository. Git server, monitoring, sign-in, vault and agent are bring-your-own, with bundled fallbacks (VictoriaMetrics, blackbox exporter, Grafana, Vaultwarden, Hermes Agent).
+ICC is a self-hosted, AI-first command center for the infrastructure of a small or medium business. One small container (nginx + a Python API) shows one organisation's inventory, sites, live health, alarms, Kubernetes state, networks (IPAM), plans, changes and documentation — and, optionally, network access control: its own certificate authority and RADIUS servers for 802.1X **EAP-TLS**, **MAB** and **iPSK** with Cisco ISE-style policies. Its "database" is a Git repository you own: configuration is plain YAML/Markdown, and every edit made in the UI is a commit. An AI operator ([Hermes Agent](https://github.com/NousResearch/hermes-agent)) can be connected to chat with, execute Planner tasks and fix alarms through the same repository. Git server, monitoring, sign-in, vault and agent are bring-your-own, with bundled fallbacks (VictoriaMetrics, blackbox exporter, Grafana, Vaultwarden, Hermes Agent).
 
 Product overview: **https://infracc.bokors.net**. This repository holds the code and all technical documentation.
 
@@ -41,7 +41,7 @@ Start at the [documentation index](docs/index.md).
 | Area | Documents |
 |---|---|
 | Concepts | [Architecture](docs/architecture.md) · [Design system](docs/design.md) |
-| Setup | [Install with Docker](docs/install-docker.md) · [Install on Kubernetes](docs/install-kubernetes.md) · [Configuration](docs/configuration.md) · [Sign-in: local, LDAP/AD, OIDC](docs/auth.md) · [Monitoring](docs/monitoring.md) · [AI operator: Hermes Agent](docs/ai-hermes.md) · [Access page](docs/access.md) · [Secrets and Vaultwarden](docs/secrets.md) |
+| Setup | [Install with Docker](docs/install-docker.md) · [Install on Kubernetes](docs/install-kubernetes.md) · [Configuration](docs/configuration.md) · [Sign-in: local, LDAP/AD, OIDC](docs/auth.md) · [Monitoring](docs/monitoring.md) · [AI operator: Hermes Agent](docs/ai-hermes.md) · [Access page](docs/access.md) · [Secrets and Vaultwarden](docs/secrets.md) · [RADIUS and PKI: EAP-TLS, MAB, iPSK](docs/radius-pki.md) |
 | Operations | [Operations: health, backup, logs, troubleshooting](docs/operations.md) · [Upgrading](docs/upgrading.md) |
 | Development | [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) |
 | Project | [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Security policy](SECURITY.md) · [License](LICENSE) |

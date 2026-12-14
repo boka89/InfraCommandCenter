@@ -14,12 +14,14 @@ ICC is in **beta** (current release 0.6.0-beta). Priorities can change based on 
 - Access page: who can use the AI agent and what it can use
 - Optional Vaultwarden deployment
 
+## Shipped (0.6 beta)
+- **Certificate authority** (step-ca, one pod): device certificates from a CSR or a generated key, signing templates, revocation from the GUI, public CRL
+- **RADIUS** (FreeRADIUS, two pods with an ICC agent sidecar that keeps working while ICC restarts): **EAP-TLS**, **MAB** and **iPSK**, Cisco ISE-style policy sets, authorization rules and profiles (VLAN, ACL, reauthentication, identity PSK), NAS clients, live login log
+- **Self-service onboarding** of BYOD endpoints without an MDM (Apple profile with SCEP, Windows script, Android and Linux guides); endpoints and identity groups under Policy
+- One Save button per page, with an unsaved-changes warning
+
 ## Next
-- **RADIUS and PKI for EAP-TLS** ([radius-pki.md](docs/radius-pki.md)), in milestones:
-  - M1 (in development): certificate authority (step-ca, one pod), device certificates from a CSR or a generated key, revocation from the GUI, public CRL; Policy menu and RADIUS tab on inventory devices
-  - M2 (in development): FreeRADIUS, two pods, each with an agent sidecar that pulls NAS clients, rules and revocations from ICC's internal port and keeps working while ICC restarts; rules (VLAN, Filter-Id, session timeout) and NAS clients in `radius.yaml`, per-device settings, login log, server health
-  - M3 (in development): self-service onboarding page for endpoints without MDM (Apple profile with SCEP, Windows script, guided Android setup); onboarded devices get machine certificates and appear in an Endpoints section of the Inventory page
-  - M4: user certificates, MAB fallback, auto-renewal, OCSP
+- **RADIUS and PKI, next steps** ([radius-pki.md](docs/radius-pki.md)): user certificates, auto-renewal of device certificates, OCSP
 - First-run wizard: create the configuration repository from the example, connect Git, invite the AI
 - Roles: viewer / operator / admin (who may start AI runs, who may edit the Planner)
 - Inventory discovery as a built-in AI task (subnet scan → pull request against inventory.yaml)

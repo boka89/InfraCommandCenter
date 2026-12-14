@@ -60,4 +60,8 @@ kubectl -n icc create secret generic icc-hermes --from-literal=api-key=<API_SERV
 - Without an ingress: `kubectl -n icc port-forward svc/icc 8080:80`, with `extraEnv` `ICC_COOKIE_SECURE=false` for plain HTTP.
 - The `-sd` Service (port 8081) serves probe targets in-cluster. Do not expose it.
 
+## Optional: certificate authority and RADIUS (EAP-TLS, MAB, iPSK)
+
+`pki.enabled` deploys step-ca (`<release>-ca`, one pod) and `radius.enabled` two FreeRADIUS pods with the ICC agent sidecar (`<release>-radius`, one UDP Service per pod). Create the PKI once with `scripts/icc_pki_init.sh` and store its output in Secrets; the values blocks, NAS secrets and the switch / access-point side are in [radius-pki.md](radius-pki.md#2a-kubernetes).
+
 All values are documented in [`values.yaml`](../charts/infra-command-center/values.yaml). Next: [configuration](configuration.md) · [sign-in](auth.md) · [monitoring](monitoring.md) · [AI operator](ai-hermes.md) · [operations](operations.md) · [upgrading](upgrading.md)

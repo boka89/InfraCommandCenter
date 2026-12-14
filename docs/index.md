@@ -21,7 +21,7 @@ Technical documentation for Infra Command Center (ICC) 0.6.0-beta. The product o
 | [AI operator](ai-hermes.md) | Connecting Hermes Agent, what ICC sends to it, approvals, the experimental bundled agent |
 | [Access page](access.md) | Who can use the agent and what it can use; `hermes_access_sync.py` on the agent host |
 | [Secrets](secrets.md) | Where secrets live, using your own vault, the optional Vaultwarden |
-| [RADIUS and PKI](radius-pki.md) | EAP-TLS: certificate authority (step-ca), device certificates and revocation, FreeRADIUS servers, rules, NAS clients, login log (in development) |
+| [RADIUS and PKI](radius-pki.md) | Network access control (optional): certificate authority (step-ca), device certificates and revocation, FreeRADIUS servers with Cisco ISE-style policy sets — **EAP-TLS**, **MAB** and **iPSK** — VLAN/ACL authorization profiles, NAS clients, login log, self-service BYOD onboarding |
 
 ## Operations
 

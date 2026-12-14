@@ -16,6 +16,16 @@ Open `http://<host>:8080/` and sign in as `admin`. The stack is ICC, VictoriaMet
 | `vm-scrape.yml` | Scrape config of the bundled VictoriaMetrics: add your exporters here |
 | `blackbox.yml` | blackbox exporter modules `http`, `tcp`, `icmp` |
 
+## Optional: certificate authority and RADIUS (EAP-TLS, MAB, iPSK)
+
+Network access control is off by default. To run ICC's own certificate authority (step-ca) and the two RADIUS servers, create the PKI once with `scripts/icc_pki_init.sh`, then start the stack with the profiles:
+
+```bash
+docker compose --profile pki --profile radius up -d
+```
+
+The settings (`ICC_PKI_*`, `ICC_RADIUS_AGENT_TOKEN`, `ICC_RADIUS_SERVER_NAME`) and the switch / access-point side are in [radius-pki.md](radius-pki.md#2b-docker-compose).
+
 ## Production checklist
 
 - Put a TLS reverse proxy (Caddy, Traefik, nginx) in front, set `ICC_PUBLIC_URL=https://...`, and remove `ICC_COOKIE_SECURE=false`.

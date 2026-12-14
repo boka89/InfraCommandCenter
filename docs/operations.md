@@ -68,6 +68,8 @@ Lines worth knowing:
 | Metrics | VictoriaMetrics volume (`storage-icc-vm-0` / compose `vm-data`) | optional; VictoriaMetrics snapshots or `vmbackup` |
 | Grafana | `icc-grafana` PVC (`grafana.db`) | when bundled |
 | Vaultwarden | `data-icc-vaultwarden-0` PVC / compose `vw-data` | follow Vaultwarden's backup guidance; it holds your credentials |
+| Certificate authority (when `pki.enabled`) | step-ca PVC `db-<release>-ca-0` / compose `ca` volume; offline root key from `icc_pki_init.sh` | PVC snapshot or volume backup; keep the root key offline (USB key or vault) |
+| iPSK passphrases, onboarding links | `/data/radius-psk.json`, `/data/onboard.json` | data volume backup (secrets: protect the archive) |
 | Bundled Hermes Agent | `data-icc-hermes-0` PVC (`/opt/data`) | when `ai.deploy.enabled` |
 
 `/data/repo`, `/data/.git_key` and `/data/.known_hosts` do not need a backup when the configuration is in a remote repository: the clone is recreated and the key files are rewritten from the environment on every start.
@@ -82,7 +84,7 @@ kubectl -n icc exec deploy/icc -- tar czf - -C /data --exclude=./repo chats jobs
 docker run --rm -v icc_icc-data:/data -v "$PWD":/backup alpine tar czf /backup/icc-data-$(date +%F).tgz -C /data .
 ```
 
-Add `repo` (drop `--exclude=./repo`) when you run with a local-only repository. Volume snapshots (Longhorn, CSI snapshots, ZFS) work as well; ICC writes small JSON files atomically, so a crash-consistent snapshot is fine.
+Add `repo` (drop `--exclude=./repo`) when you run with a local-only repository, and `radius-psk.json onboard.json` when you use RADIUS iPSK or endpoint onboarding. Volume snapshots (Longhorn, CSI snapshots, ZFS) work as well; ICC writes small JSON files atomically, so a crash-consistent snapshot is fine.
 
 ### Restore
 
