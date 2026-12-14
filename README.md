@@ -36,49 +36,41 @@ Both start with an example configuration (ACME Ltd, 2 sites, 15 nodes, 8 service
 
 ## Sizing
 
-ICC itself always runs as **one replica** (the data volume is `ReadWriteOnce`), so it does not scale out. What grows with your network is the metrics backend (monitoring) and the RADIUS pods (network access control). The two tables below say what to give each of them. Numbers marked *measured* come from the benchmark described under the tables; everything else is an estimate, so check it against your own metrics.
+ICC itself always runs as **one pod** (its data volume is `ReadWriteOnce`). What grows with your network is the metrics backend (node monitoring) and the RADIUS pods (network access control), sized in the two tables below. Numbers come from the benchmark described under the RADIUS table where marked *measured*; the rest are estimates, so check them against your own metrics after go-live.
 
 ### Node monitoring
 
-ICC stores no metrics. The bundled VictoriaMetrics scrapes the exporters and the blackbox probes, and every open ICC tab runs about 30 instant queries every 30 seconds. The load therefore follows the number of **active series**: a Linux node with node-exporter or a Windows node with windows_exporter is about **1,000 series**, an ICMP/TCP/HTTP probe about **20**, and a Proxmox guest about **30**.
+| Monitored nodes | Active series | VictoriaMetrics pods | CPU per pod (request / limit) | Memory per pod (request / limit) | Disk (90 days, 60 s scrape) | blackbox exporter pods | ICC pod (request / limit) |
+|---|---|---|---|---|---|---|---|
+| up to 50 (chart defaults) | 50k | 1 single-node | 50m / 1 | 128Mi / 1Gi | 15Gi (default is 10Gi: enough for about 35 nodes) | 1 | 20m, 96Mi / 500m, 384Mi (defaults) |
+| up to 250 | 250k | 1 single-node | 250m / 2 | 1Gi / 3Gi | 60Gi | 1 | defaults |
+| up to 1,000 | 1M | 1 single-node | 1 / 4 | 4Gi / 8Gi | 250Gi | 1 | 50m, 128Mi / 1, 512Mi |
+| up to 2,500 | 2.5M | 1 single-node | 2 / 6 | 10Gi / 20Gi | 600Gi | 2 | 100m, 256Mi / 1, 1Gi |
+| up to 5,000 | 5M | 1 single-node | 4 / 8 | 20Gi / 40Gi | 1.2Ti | 2 | 100m, 256Mi / 2, 1Gi |
+| up to 10,000 | 10M | cluster: 3 vmstorage, 2 vminsert, 2 vmselect, 2 vmagent | vmstorage 4 / 6, vminsert 1 / 2, vmselect 2 / 4, vmagent 1 / 2 | vmstorage 16Gi / 24Gi, vminsert 1Gi / 2Gi, vmselect 4Gi / 8Gi, vmagent 1Gi / 2Gi | 1.5Ti per vmstorage (4.5Ti total, every sample stored twice) | 3 | 200m, 512Mi / 2, 2Gi |
+| up to 25,000 | 25M | cluster: 6 vmstorage, 3 vminsert, 3 vmselect, 4 vmagent | as for 10,000 | vmstorage 24Gi / 32Gi, the rest as for 10,000 | 1.8Ti per vmstorage (11Ti total) | 4 | 200m, 512Mi / 2, 2Gi |
 
-| Tier | Monitored nodes (with an exporter) | Probe-only targets | Active series (approx.) | VictoriaMetrics `resources` (requests / limits) | VictoriaMetrics `storage` (60 s scrape, 90 d) | ICC `resources` |
-|---|---|---|---|---|---|---|
-| Small (chart defaults) | up to 40 | up to 500 | 50k | 50m, 128Mi / 1 CPU, 1Gi | `10Gi` (default) | defaults (20m, 96Mi / 500m, 384Mi) |
-| Medium | up to 250 | up to 2,000 | 300k | 250m, 1Gi / 2 CPU, 2Gi | `60Gi` | defaults |
-| Large | up to 1,000 | up to 5,000 | 1.1M | 1 CPU, 4Gi / 4 CPU, 8Gi | `250Gi` | 50m, 128Mi / 1 CPU, 512Mi |
-| Beyond 1,000 nodes | bring your own backend (VictoriaMetrics cluster, Mimir, Thanos) with `monitoring.url` | | | | | ICC's UI is not tested past about 1,000 inventory nodes |
-
-- **Storage** is about **0.2 MB per active series** for 90 days at a 60 s scrape (VictoriaMetrics compresses to about 1 byte per sample; the figure adds index and 25 % free space for merges). Halve the scrape interval or double the retention and the storage doubles. Disk, not CPU, is what the chart default runs out of first.
-- **CPU and memory** follow VictoriaMetrics' own published sizing (about 500k active series per vCPU and 4 GB at a 30 s scrape); the limits above keep headroom for queries from several open ICC tabs and Grafana.
-- Helm keys: `monitoring.victoriametrics.resources`, `monitoring.victoriametrics.storage`, `monitoring.victoriametrics.scrapeInterval`, `monitoring.victoriametrics.retention` and `resources` (ICC). More in [Operations › Resources and scaling](docs/operations.md#resources-and-scaling).
+- **Series per node**: a Linux node with node-exporter or a Windows node with windows_exporter is about **1,000 series**, an ICMP/TCP/HTTP probe about **20**, a Proxmox guest about **30**. The table assumes one exporter and one probe per node; probe-only devices (switches, APs, printers) cost about 1/50 of a node.
+- **Disk** is about **0.2 MB per series** for 90 days at a 60 s scrape (VictoriaMetrics compresses to about 1 byte per sample; the figure adds the index and 25 % free space for merges). It scales linearly: 45 days or a 120 s scrape halves it. In the cluster rows every sample is stored on two vmstorage pods (`-replicationFactor=2`), so one of them can fail.
+- **CPU and memory** follow VictoriaMetrics' published sizing (about 500k series per vCPU and 4 GB), with headroom for queries from open ICC tabs and Grafana.
+- **Up to 5,000 nodes** the Helm chart's bundled single-node VictoriaMetrics is enough: set `monitoring.victoriametrics.resources`, `.storage`, `.retention` and `.scrapeInterval`. **From 10,000 nodes** run a VictoriaMetrics cluster (e.g. the `victoria-metrics-cluster` Helm chart) and point ICC at its vmselect with `monitoring.url`; the chart does not deploy a cluster itself.
+- **ICC's browser UI** is the limit above about 2,500 nodes: every 30 s each open tab matches metrics to nodes with a linear search, which costs about 0.1 s at 1,000 nodes, 0.35 s at 2,500 and 6 s at 10,000 (*measured* in Node.js). Indexing that lookup is a planned fix; until then, monitor 10,000 nodes in Grafana and keep the inventory in ICC.
 
 ### RADIUS nodes and endpoints
 
-Every RADIUS pod (FreeRADIUS plus the ICC agent sidecar) decides every login locally from its cached policy bundle, so login rate scales with pods while the **number of endpoints** is limited by ICC, which keeps endpoints and certificate records in the Git repository and rebuilds the bundle after every change. Keep at least **two pods** (NAS devices list both), and size them so that **one pod alone** can carry all logins while the other restarts.
+| Endpoints (certificate + MAC-only) | RADIUS pods (`radius.replicas`) | FreeRADIUS container (request / limit) | Agent container (request / limit) | Disk per RADIUS pod | ICC pod (request / limit) | Login capacity with one pod down: EAP-TLS / MAB and iPSK | Bundle rebuild after a change |
+|---|---|---|---|---|---|---|---|
+| up to 1,000 (chart defaults) | 2 | 20m, 48Mi / 1, 256Mi | 10m, 32Mi / 500m, 128Mi | 64Mi (default) | defaults | 300 / 700 logins/s | under 1 s |
+| up to 10,000 | 2 | 250m, 128Mi / 1, 256Mi | 100m, 64Mi / 500m, 128Mi | 64Mi | 50m, 256Mi / 1, 768Mi | 300 / 700 logins/s | about 6 s |
+| up to 25,000 | 3 | 500m, 128Mi / 2, 256Mi | 200m, 128Mi / 1, 256Mi | 128Mi | 100m, 512Mi / 2, 1.5Gi | 600 / 1,400 logins/s | about 15 s |
+| above 25,000 | not recommended yet: ICC keeps endpoints and certificate records in Git, and rebuilding the policy bundle becomes the bottleneck | | | | | | |
 
-| Tier | Endpoints (certificates + MAC-only) | RADIUS pods (`radius.replicas`) | FreeRADIUS container (requests / limits) | Agent container (requests / limits) | ICC `resources` | Bundle rebuild after a change |
-|---|---|---|---|---|---|---|
-| Small (chart defaults) | up to 1,000 | 2 | 20m, 48Mi / 1 CPU, 256Mi | 10m, 32Mi / 500m, 128Mi | defaults | under 1 s |
-| Medium | up to 10,000 | 2 | 250m, 128Mi / 1 CPU, 256Mi | 100m, 64Mi / 500m, 128Mi | 50m, 256Mi / 1 CPU, 768Mi | about 6 s |
-| Large | up to 25,000 | 2–3 | 500m, 128Mi / 2 CPU, 256Mi | 200m, 128Mi / 1 CPU, 256Mi | 100m, 512Mi / 2 CPU, 1.5Gi | about 15 s |
-| Beyond 25,000 | not recommended: Git as the store becomes the bottleneck | | | | | |
+- **Measured per pod** (one FreeRADIUS + agent): EAP-TLS about **300 logins/s** (the test client was the limit; FreeRADIUS used about 2.1 ms and the agent 0.3 ms CPU per login, so about 450/s fit in 1 CPU), MAB and iPSK about **700 logins/s** (about 0.45 ms CPU per login, limited by round-trip latency). FreeRADIUS used 60–100 MiB of memory under load.
+- **Login capacity** counts one pod less than you run, because NAS devices fail over to the other server while a pod restarts. For scale: 10,000 devices that all log in again at once (power cut, controller reboot) are through in under a minute, and with a one-hour `Session-Timeout` they make only about 3 logins/s. Wi-Fi roaming without 802.11r/OKC costs one full EAP-TLS login per roam.
+- **Agent memory** holds the policy bundle: about **1.5 MiB per 1,000 endpoints**, plus a second copy while a new one is swapped in. **Bundle rebuild** runs in ICC only after a change (not on every agent poll), parses one YAML file per certificate and holds ICC's Git lock, so UI saves wait for it.
+- More pods add login capacity and failure tolerance, not endpoint capacity. A third pod needs a third address on every NAS (`radius.service.loadBalancerIPs`). The CA (step-ca, one pod) only works when certificates are issued or revoked, so it keeps its defaults.
 
-Login capacity of **one pod** (limits as in the Small tier):
-
-| Method | Measured | CPU per login (FreeRADIUS + agent) | Per-pod ceiling at 1 CPU (estimate) | What it means |
-|---|---|---|---|---|
-| EAP-TLS (full handshake, RSA 2048 server key) | ~300 logins/s, test client was the limit | ~2.1 ms + ~0.3 ms | ~450 logins/s | 10,000 devices that all log in again at once (power cut, controller reboot) are through in under a minute |
-| MAB (PAP/CHAP, MAC lookup) | ~700 logins/s | ~0.2 ms + ~0.25 ms | ~700 logins/s (bound by round-trip latency, not CPU) | MAB is never the bottleneck |
-| iPSK (MAB with a PSK in the reply) | same as MAB | same as MAB | ~700 logins/s | as MAB |
-
-- Steady-state load is low: with a reauthentication timer (`Session-Timeout`) of one hour, 10,000 endpoints make about **3 logins/s**. Wi-Fi roaming without 802.11r/OKC adds a full EAP-TLS login per roam; that is where a busy site spends its RADIUS capacity.
-- Memory: FreeRADIUS used 60–100 MiB under load (*measured*). The agent holds the bundle, which grows by about **1.5 MiB per 1,000 endpoints** (12 MiB JSON at 50,000), plus a second copy while it swaps in a new one; raise its limit to 256Mi above 10,000 endpoints.
-- The rebuild runs while ICC holds its Git lock, so UI saves wait for it. Rebuilds happen only after a change, not on every agent poll.
-- More pods add login capacity and failure tolerance, not endpoint capacity. A third pod needs a third address on every NAS (`radius.service.loadBalancerIPs`).
-- The CA (step-ca, one pod) only works when certificates are issued or revoked; logins need only the cached chain and CRL, so it needs no sizing beyond the defaults.
-
-**How these were measured** (ICC 0.6.1, December 2026): the repository's `tests/radius_test.py` environment (FreeRADIUS 3.2 with the chart's configuration, the ICC agent, a fake step-ca) on a 4-vCPU cloud VM without CPU limits, driven by `eapol_test` (8 in parallel) for EAP-TLS and a UDP load generator (up to 256 outstanding requests) for MAB; CPU per login is from `/proc` of the FreeRADIUS and agent processes. Bundle sizes, parse times and agent memory were measured with synthetic 1,000 / 10,000 / 50,000-endpoint bundles. Your NAS, network latency and certificate key sizes will move these numbers; watch `icc_radius_logins_total` and the pods' CPU after go-live.
+**How the RADIUS numbers were measured** (ICC 0.6.1, December 2026): the `tests/radius_test.py` environment (FreeRADIUS 3.2 with the chart's configuration, the ICC agent, a fake step-ca) on a 4-vCPU cloud VM without CPU limits, driven by `eapol_test` (8 in parallel, RSA 2048 keys) for EAP-TLS and a UDP load generator (up to 256 outstanding requests) for MAB; CPU per login from `/proc` of the FreeRADIUS and agent processes; bundle sizes, parse times and agent memory with synthetic 1,000 / 10,000 / 50,000-endpoint bundles. Watch `icc_radius_logins_total` and the pods' CPU after go-live.
 
 ## Documentation
 
