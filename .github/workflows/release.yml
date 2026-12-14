@@ -65,5 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "ICC $GITHUB_REF_NAME" --prerelease \
+          # alpha tags are pre-releases; beta (and later) releases are full releases, the latest one shows on the repo page
+          pre=""; [[ "$GITHUB_REF_NAME" == *-alpha* ]] && pre="--prerelease"
+          gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "ICC $GITHUB_REF_NAME" $pre \
             --notes-file <(awk '/^## /{n++} n==1' CHANGELOG.md)
