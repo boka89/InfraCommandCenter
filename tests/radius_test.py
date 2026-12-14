@@ -16,62 +16,112 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import yaml  # noqa: E402
 import pki_test as P  # noqa: E402
 import icc_radius_policy as pol  # noqa: E402
+import icc_radius  # noqa: E402
 
 ROOT = P.ROOT
 PORT, CA_PORT = P.PORT, P.CA_PORT
 AGENT_PORT, AUTH_PORT = 18195, 18196
 TOKEN = "radius-test-token-0123456789"
+PSK = "Staff-Phones-2026!"
 check = P.check
 
 
 def unit():
-    b = {"defaults": {"unmatched": "reject", "staleCrl": "reject"},
-         "policies": [{"id": "cams", "name": "Cameras", "match": {"types": ["camera"]}, "action": "reject"},
-                      {"id": "corp", "name": "Corp Wi-Fi", "match": {"ssids": ["Corp"], "sites": ["hq"]}, "action": "accept", "vlan": 20,
-                       "filterId": "corp-acl", "sessionTimeout": 3600},
-                      {"id": "off", "enabled": False, "match": {}, "action": "accept", "vlan": 99},
-                      {"id": "guest", "match": {}, "action": "accept", "vlan": 50}],
+    A = "2999-01-01T00:00:00Z"
+    b = {"defaults": {"staleCrl": "reject"},
+         "profiles": [{"id": "corp", "name": "Corp", "action": "accept", "vlan": 20, "filterId": "corp-acl", "sessionTimeout": 3600},
+                      {"id": "guest", "name": "Guest", "action": "accept", "vlan": 50},
+                      {"id": "cams", "name": "No cameras", "action": "reject"},
+                      {"id": "iot", "name": "IoT", "action": "accept", "vlan": 40},
+                      {"id": "staff-psk", "name": "Staff iPSK", "action": "accept", "vlan": 60, "psk": True},
+                      {"id": "nopsk", "name": "PSK missing", "action": "accept", "psk": True}],
+         "policySets": [
+             {"id": "psk", "name": "iPSK Wi-Fi", "match": {"ssids": ["Staff-PSK"]}, "methods": ["mab"], "unknownMac": "reject",
+              "rules": [{"id": "phones", "match": {"identityGroups": ["phones"]}, "profile": "staff-psk"},
+                        {"id": "broken", "match": {"identityGroups": ["broken"]}, "profile": "nopsk"}], "default": "deny"},
+             {"id": "guest", "name": "Guest", "match": {"ssids": ["Guest"]}, "methods": ["mab"], "unknownMac": "continue",
+              "rules": [{"id": "unknown", "match": {"identityGroups": ["unknown"]}, "profile": "guest"}], "default": "deny"},
+             {"id": "off", "name": "Off", "enabled": False, "match": {}, "methods": ["eap-tls", "mab"], "rules": [], "default": "permit"},
+             {"id": "default", "name": "Default", "match": {}, "methods": ["eap-tls", "mab"],
+              "rules": [{"id": "cams", "match": {"types": ["camera"]}, "profile": "cams"},
+                        {"id": "corp", "name": "Corp Wi-Fi", "match": {"ssids": ["Corp"], "sites": ["hq"], "methods": ["eap-tls"]}, "profile": "corp"},
+                        {"id": "off", "enabled": False, "match": {}, "profile": "permit"},
+                        {"id": "iot", "match": {"identityGroups": ["iot"]}, "profile": "iot"},
+                        {"id": "core", "match": {"nasGroups": ["core"]}, "profile": "guest"},
+                        {"id": "any-eap", "match": {"methods": ["eap-tls"]}, "profile": "guest"}], "default": "deny"}],
+         "nas": [{"device": "sw1", "groups": ["core-hq", "core"]}, {"device": "ap1", "groups": []}],
          "devices": {"pc1": {"type": "physical", "site": "hq"}, "cam1": {"type": "camera", "site": "hq"},
-                     "pc2": {"type": "physical", "site": "hq", "enabled": False}, "pc3": {"type": "vm", "site": "br", "policy": "corp", "vlan": 30}},
-         "certs": {"0a": {"device": "pc1", "status": "active", "notAfter": "2999-01-01T00:00:00Z"},
-                   "0b": {"device": "cam1", "status": "active", "notAfter": "2999-01-01T00:00:00Z"},
-                   "0c": {"device": "pc2", "status": "active", "notAfter": "2999-01-01T00:00:00Z"},
-                   "0d": {"device": "pc3", "status": "active", "notAfter": "2999-01-01T00:00:00Z"},
-                   "0e": {"device": "pc1", "status": "revoked", "notAfter": "2999-01-01T00:00:00Z"},
-                   "0f": {"device": "pc1", "status": "active", "notAfter": "2000-01-01T00:00:00Z"},
-                   "10": {"device": "gone", "status": "active", "notAfter": "2999-01-01T00:00:00Z"},
-                   "11": {"device": "", "kind": "server", "status": "active", "notAfter": "2999-01-01T00:00:00Z"}},
-         "crl": {"nextUpdate": "2999-01-01T00:00:00Z", "serials": ["12"]}}
-        # 0x12 is in the CRL but not in certs
-    b["certs"]["12"] = {"device": "pc1", "status": "active", "notAfter": "2999-01-01T00:00:00Z"}
+                     "pc2": {"type": "physical", "site": "hq", "enabled": False}, "pc3": {"type": "vm", "site": "br", "profile": "corp", "vlan": 30},
+                     "printer": {"type": "endpoint", "identityGroups": ["printers", "iot"], "mac": "3c:22:fb:00:00:01"},
+                     "phone": {"type": "endpoint", "identityGroups": ["phones"], "mac": "3c:22:fb:00:00:02"},
+                     "odd": {"type": "endpoint", "identityGroups": ["broken"], "mac": "3c:22:fb:00:00:03"}},
+         "macs": {"3c:22:fb:00:00:01": "printer", "3c:22:fb:00:00:02": "phone", "3c:22:fb:00:00:03": "odd"},
+         "psk": {"staff-psk": "Staff-Phones-2026"},
+         "certs": {"0a": {"device": "pc1", "status": "active", "notAfter": A}, "0b": {"device": "cam1", "status": "active", "notAfter": A},
+                   "0c": {"device": "pc2", "status": "active", "notAfter": A}, "0d": {"device": "pc3", "status": "active", "notAfter": A},
+                   "0e": {"device": "pc1", "status": "revoked", "notAfter": A}, "0f": {"device": "pc1", "status": "active", "notAfter": "2000-01-01T00:00:00Z"},
+                   "10": {"device": "gone", "status": "active", "notAfter": A}, "11": {"device": "", "kind": "server", "status": "active", "notAfter": A},
+                   "12": {"device": "pc1", "status": "active", "notAfter": A}},
+         "crl": {"nextUpdate": A, "serials": ["12"]}}
 
     def d(serial, ssid="", nas="", **kw):
         return pol.decide(dict(b, **kw), {"serial": serial, "ssid": ssid, "nas": nas})
+
+    def mab(mac, ssid="", nas="", user=None):
+        return pol.decide(b, {"mac": mac, "user": mac if user is None else user, "ssid": ssid, "nas": nas})
     r = d("0A", "Corp")
-    check("unit: first matching rule, reply attributes", r["decision"] == "accept" and r["policy"] == "corp"
+    check("unit: first matching rule, reply attributes", r["decision"] == "accept" and r["policySet"] == "default" and r["rule"] == "corp"
+          and r["profile"] == "corp" and r["method"] == "eap-tls"
           and r["reply"] == {"Tunnel-Type": "VLAN", "Tunnel-Medium-Type": "IEEE-802", "Tunnel-Private-Group-Id": "20", "Filter-Id": "corp-acl",
                              "Session-Timeout": "3600"}, r)
     check("unit: serial spellings", d("0x00:0a", "Corp")["decision"] == "accept" and pol.norm_serial("ABC") == "0abc")
-    check("unit: falls through disabled rule to guest", d("0a", "Other")["policy"] == "guest" and d("0a", "Other")["reply"]["Tunnel-Private-Group-Id"] == "50")
-    check("unit: reject rule", d("0b", "Corp")["decision"] == "reject" and d("0b")["policy"] == "cams")
+    check("unit: disabled rule skipped", d("0a", "Other")["rule"] == "any-eap" and d("0a", "Other")["reply"]["Tunnel-Private-Group-Id"] == "50")
+    check("unit: reject profile", d("0b", "Corp")["decision"] == "reject" and d("0b")["rule"] == "cams")
     check("unit: device switched off", d("0c", "Corp")["decision"] == "reject" and "off" in d("0c")["reason"])
     r = d("0d", "")
-    check("unit: device rule + VLAN override", r["decision"] == "accept" and r["policy"] == "corp" and r["reply"]["Tunnel-Private-Group-Id"] == "30", r)
+    check("unit: device pinned profile + VLAN override", r["decision"] == "accept" and r["profile"] == "corp" and r["reply"]["Tunnel-Private-Group-Id"] == "30", r)
     check("unit: revoked record", "revoked" in d("0e", "Corp")["reason"])
     check("unit: revoked in CRL", "CRL" in d("12", "Corp")["reason"])
     check("unit: expired", "expired" in d("0f", "Corp")["reason"])
     check("unit: device gone", d("10")["decision"] == "reject" and "no longer" in d("10")["reason"])
     check("unit: server cert can't log in", "server" in d("11")["reason"])
-    check("unit: unknown cert", "Unknown" in d("99")["reason"] and "certificate" in d("")["reason"].lower())
+    check("unit: unknown cert", "Unknown" in d("99")["reason"] and "certificate" in pol.decide(b, {"method": "eap-tls"})["reason"].lower())
     check("unit: stale CRL rejects", "CRL expired" in d("0a", "Corp", crl={"nextUpdate": "2001-01-01T00:00:00Z"})["reason"])
     check("unit: stale CRL accepted when configured", d("0a", "Corp", crl={"nextUpdate": "2001-01-01T00:00:00Z"},
                                                         defaults={"staleCrl": "accept"})["decision"] == "accept")
-    nb = dict(b, policies=[b["policies"][0]])
-    check("unit: unmatched default", pol.decide(nb, {"serial": "0a"})["decision"] == "reject"
-          and pol.decide(dict(nb, defaults={"unmatched": "accept"}), {"serial": "0a"})["decision"] == "accept")
     check("unit: SSID from Called-Station-Id", pol.ssid_of("AA-BB-CC-DD-EE-FF:Corp WiFi") == "Corp WiFi" and pol.ssid_of("aabbccddeeff") == "")
-    check("unit: NAS match", pol.decide(dict(b, policies=[{"id": "x", "match": {"nas": ["sw1"]}, "action": "accept"}]),
-                                         {"serial": "0a", "nas": "sw1"})["decision"] == "accept")
+    check("unit: MAC spellings", pol.norm_mac("3C-22-FB-00-00-01") == pol.norm_mac("3c22.fb00.0001") == pol.norm_mac("3c22fb000001")
+          == "3c:22:fb:00:00:01" and pol.norm_mac("printer") == "" and pol.norm_mac("3c:22:fb:00:00") == "")
+    r = mab("3C-22-FB-00-00-01")
+    check("unit: MAB, identity group via parent group", r["decision"] == "accept" and r["method"] == "mab" and r["device"] == "printer"
+          and r["rule"] == "iot" and r["reply"]["Tunnel-Private-Group-Id"] == "40", r)
+    check("unit: MAB needs user name = MAC", mab("3c:22:fb:00:00:01", user="bob")["decision"] == "reject")
+    check("unit: MAB unknown MAC rejected", "unknown MAC" in mab("3c:22:fb:00:00:99")["reason"])
+    r = mab("3c:22:fb:00:00:99", "Guest")
+    check("unit: unknown MAC continues in a set that allows it", r["decision"] == "accept" and r["policySet"] == "guest" and r["rule"] == "unknown", r)
+    r = mab("3c:22:fb:00:00:02", "Staff-PSK")
+    check("unit: iPSK in the Access-Accept", r["decision"] == "accept" and r["profile"] == "staff-psk"
+          and r["reply"]["Cisco-AVPair"] == ["psk-mode=ascii", "psk=Staff-Phones-2026"] and r["reply"]["Tunnel-Password"] == "Staff-Phones-2026"
+          and r["reply"]["Aruba-MPSK-Passphrase"] == "Staff-Phones-2026" and r["reply"]["Tunnel-Private-Group-Id"] == "60", r)
+    check("unit: profile with a missing PSK rejects", "PSK" in mab("3c:22:fb:00:00:03", "Staff-PSK")["reason"])
+    check("unit: method not allowed by the set", "does not allow EAP-TLS" in d("0a", "Staff-PSK")["reason"])
+    check("unit: set default result", mab("3c:22:fb:00:00:02")["decision"] == "reject" and mab("3c:22:fb:00:00:02")["rule"] == "default")
+    r = mab("3c:22:fb:00:00:02", nas="sw1")
+    check("unit: network device group of the NAS (parent group)", r["decision"] == "accept" and r["rule"] == "core", r)
+    check("unit: no policy set", "No policy set" in pol.decide(dict(b, policySets=[]), {"serial": "0a"})["reason"])
+    # radius.yaml written before policy sets keeps working
+    old = {"defaults": {"unmatched": "accept"}, "policies": [{"id": "srv", "name": "Servers", "match": {"types": ["physical"]}, "action": "accept", "vlan": 7}]}
+    n = icc_radius.normalize(old)
+    check("unit: old radius.yaml -> Default policy set (EAP-TLS only)", n["policySets"][0]["methods"] == ["eap-tls"] and n["policySets"][0]["default"] == "permit"
+          and n["policySets"][0]["rules"][0] == {"id": "srv", "name": "Servers", "enabled": True, "match": {"types": ["physical"]}, "profile": "srv"}
+          and n["profiles"][0]["vlan"] == 7, n)
+    check("unit: old device rule pin -> profile pin", icc_radius.normalize_devices({"devices": {"x": {"policy": "srv"}}})["devices"]["x"] == {"profile": "srv"})
+
+
+def radclient(port, attrs, secret="testing123"):
+    body = "\n".join(f'{k} = "{v}"' for k, v in attrs.items()) + "\n"
+    r = subprocess.run(["radclient", "-x", "-r", "1", "-t", "4", f"127.0.0.1:{port}", "auth", secret], input=body, capture_output=True, text=True)
+    return "Access-Accept" in r.stdout, r.stdout + r.stderr
 
 
 def eapol(tmp, name, cert, key, ca, ident="host"):
@@ -143,31 +193,77 @@ def main():
         check("NAS must be an inventory device", st == 400, (st, e))
         st, v, _ = call("POST", "/papi/radius/save", {"section": "nasClients", "value": [{"device": "ap01-hq", "ip": "127.0.0.1", "secret": "ap01-hq"}]})
         check("save NAS clients", st == 200 and v["nasClients"] == [{"device": "ap01-hq", "ip": "127.0.0.1", "secret": "ap01-hq"}], (st, v))
-        st, e, _ = call("POST", "/papi/radius/save", {"section": "policies", "value": [{"id": "Bad Id"}]})
-        check("rule id validated", st == 400, (st, e))
-        rules = [{"id": "nas-reject", "name": "NAS boxes", "match": {"types": ["nas"]}, "action": "reject"},
-                 {"id": "servers", "name": "Servers", "match": {"types": ["physical"], "sites": ["hq"]}, "action": "accept", "vlan": 20,
-                  "filterId": "srv-acl", "sessionTimeout": 7200}]
-        st, v, _ = call("POST", "/papi/radius/save", {"section": "policies", "value": rules})
-        check("save rules", st == 200 and [p["id"] for p in v["policies"]] == ["nas-reject", "servers"], (st, v))
-        st, v, _ = call("POST", "/papi/radius/save", {"section": "defaults", "value": {"unmatched": "reject", "staleCrl": "reject"}})
-        check("save defaults", st == 200 and v["defaults"] == {"unmatched": "reject", "staleCrl": "reject"}, (st, v))
+        profiles = [{"id": "nas-deny", "name": "No NAS boxes", "action": "reject"},
+                    {"id": "srv", "name": "Servers", "action": "accept", "vlan": 20, "filterId": "srv-acl", "sessionTimeout": 7200},
+                    {"id": "iot", "name": "IoT VLAN", "action": "accept", "vlan": 40},
+                    {"id": "staff-psk", "name": "Staff iPSK", "action": "accept", "vlan": 50, "psk": True, "pskValue": PSK}]
+        st, e, _ = call("POST", "/papi/radius/save", {"section": "profiles", "value": [{"id": "Bad Id"}]})
+        check("profile id validated", st == 400, (st, e))
+        st, e, _ = call("POST", "/papi/radius/save", {"section": "profiles", "value": [dict(profiles[3], pskValue="short")]})
+        check("PSK length validated", st == 400 and "PSK" in e["error"], (st, e))
+        st, v, _ = call("POST", "/papi/radius/save", {"section": "profiles", "value": profiles})
+        check("save authorization profiles", st == 200 and [p["id"] for p in v["profiles"]] == ["permit", "deny", "nas-deny", "srv", "iot", "staff-psk"]
+              and v["profiles"][-1]["pskSet"] is True and PSK not in json.dumps(v), (st, v))
+        sets = [{"id": "ipsk", "name": "Staff iPSK Wi-Fi", "match": {"ssids": ["Staff-PSK"]}, "methods": ["mab"],
+                 "rules": [{"id": "phones", "name": "Phones", "match": {"identityGroups": ["phones"]}, "profile": "staff-psk"}], "default": "deny"},
+                {"id": "default", "name": "Default", "match": {}, "methods": ["eap-tls", "mab"],
+                 "rules": [{"id": "nas-reject", "name": "NAS boxes", "match": {"types": ["nas"]}, "profile": "nas-deny"},
+                           {"id": "servers", "name": "Servers", "match": {"types": ["physical"], "sites": ["hq"]}, "profile": "srv"},
+                           {"id": "iot", "name": "IoT", "match": {"identityGroups": ["iot"], "methods": ["mab"]}, "profile": "iot"}],
+                 "default": "deny"}]
+        st, e, _ = call("POST", "/papi/radius/save", {"section": "policySets", "value": [dict(sets[1], rules=[dict(sets[1]["rules"][0], profile="nope")])]})
+        check("rule result must be a profile", st == 400, (st, e))
+        st, v, _ = call("POST", "/papi/radius/save", {"section": "policySets", "value": sets})
+        check("save policy sets", st == 200 and [x["id"] for x in v["policySets"]] == ["ipsk", "default"]
+              and [r["id"] for r in v["policySets"][1]["rules"]] == ["nas-reject", "servers", "iot"], (st, v))
+        st, v, _ = call("POST", "/papi/radius/save", {"section": "defaults", "value": {"staleCrl": "reject"}})
+        check("save defaults", st == 200 and v["defaults"]["staleCrl"] == "reject", (st, v))
         st, v, _ = call("POST", "/papi/radius/device", {"device": "pve02-hq", "enabled": False})
         check("device switched off", st == 200 and v["device"]["settings"]["enabled"] is False, (st, v))
-        st, v, _ = call("POST", "/papi/radius/device", {"device": "pve03-hq", "policy": "servers", "vlan": 33})
-        check("device rule + VLAN", st == 200 and v["device"]["settings"] == {"enabled": True, "policy": "servers", "vlan": 33}, (st, v))
-        st, e, _ = call("POST", "/papi/radius/device", {"device": "pve03-hq", "policy": "nope"})
-        check("device rule must exist", st == 400, (st, e))
-        st, e, _ = call("POST", "/papi/radius/save", {"section": "policies", "value": rules[:1]})
-        check("rule in use cannot be deleted", st == 400 and "pve03-hq" in e["error"], (st, e))
+        st, v, _ = call("POST", "/papi/radius/device", {"device": "pve03-hq", "profile": "srv", "vlan": 33})
+        check("device profile + VLAN", st == 200 and v["device"]["settings"] == {"enabled": True, "profile": "srv", "vlan": 33}, (st, v))
+        st, e, _ = call("POST", "/papi/radius/device", {"device": "pve03-hq", "profile": "nope"})
+        check("device profile must exist", st == 400, (st, e))
+        st, e, _ = call("POST", "/papi/radius/save", {"section": "profiles", "value": profiles[:1] + profiles[2:]})
+        check("profile in use cannot be deleted", st == 400 and "pve03-hq" in e["error"] or "Servers" in e["error"], (st, e))
         st, t, _ = call("POST", "/papi/radius/test", {"device": "pve01-hq", "nas": "ap01-hq"})
-        check("which rule matches", st == 200 and t["decision"] == "accept" and t["policy"] == "servers", (st, t))
+        check("which rule matches", st == 200 and t["decision"] == "accept" and t["rule"] == "servers" and t["policySet"] == "default", (st, t))
         st, t, _ = call("POST", "/papi/radius/test", {"device": "nas01-hq"})
-        check("which rule matches (reject)", st == 200 and t["decision"] == "reject" and t["policy"] == "nas-reject", (st, t))
+        check("which rule matches (reject)", st == 200 and t["decision"] == "reject" and t["rule"] == "nas-reject", (st, t))
+
+        # MAB endpoints in identity groups (no onboarding link)
+        st, v, _ = call("POST", "/papi/endpoints/groups", {"groups": [{"id": "iot", "name": "IoT"}, {"id": "printers", "name": "Printers", "parent": "iot"},
+                                                                       {"id": "phones", "name": "Staff phones"}], "assign": {}})
+        check("identity groups", st == 200 and len(v["groups"]) == 3, (st, v))
+        st, e, _ = call("POST", "/papi/endpoints/create", {"mode": "mab", "mac": "not-a-mac"})
+        check("MAB endpoint: MAC validated", st == 400, (st, e))
+        st, r, _ = call("POST", "/papi/endpoints/create", {"mode": "mab", "mac": "3C-22-FB-00-00-01", "name": "Printer 1", "platform": "iot", "group": "printers"})
+        check("MAB endpoint added without a link", st == 200 and r["endpoint"]["mac"] == "3c:22:fb:00:00:01" and "link" not in r
+              and r["endpoint"]["status"] == "mab", (st, r))
+        st, r, _ = call("POST", "/papi/endpoints/create", {"mode": "mab", "mac": "3c22.fb00.0002", "group": "phones"})
+        check("MAB endpoint named after its MAC", st == 200 and r["endpoint"]["name"] == "3c:22:fb:00:00:02", (st, r))
+        phone = r["endpoint"]["id"]
+        st, e, _ = call("POST", "/papi/endpoints/create", {"mode": "mab", "mac": "3c:22:fb:00:00:01"})
+        check("MAC addresses are unique", st == 400 and "printer-1" in e["error"], (st, e))
+        st, v, _ = call("POST", "/papi/endpoints/update", {"id": phone, "name": "Anna's phone", "owner": "anna"})
+        check("endpoint edit", st == 200 and any(x["id"] == phone and x["name"] == "Anna's phone" and x["mac"] == "3c:22:fb:00:00:02" for x in v["view"]["endpoints"]), (st, v))
+        st, t, _ = call("POST", "/papi/radius/test", {"method": "mab", "mac": "3c:22:fb:00:00:01"})
+        check("MAB test: printer via IoT parent group", st == 200 and t["decision"] == "accept" and t["rule"] == "iot"
+              and t["reply"]["Tunnel-Private-Group-Id"] == "40", (st, t))
+        st, t, _ = call("POST", "/papi/radius/test", {"method": "mab", "mac": "3c:22:fb:00:00:02", "ssid": "Staff-PSK"})
+        check("iPSK test (PSK masked)", st == 200 and t["decision"] == "accept" and t["profile"] == "staff-psk" and PSK not in json.dumps(t)
+              and "psk-mode=ascii" in t["reply"]["Cisco-AVPair"], (st, t))
+        st, t, _ = call("POST", "/papi/radius/test", {"method": "mab", "mac": "3c:22:fb:00:00:77"})
+        check("MAB test: unknown MAC", st == 200 and t["decision"] == "reject" and "unknown MAC" in t["reason"], (st, t))
+        st, k, _ = call("POST", "/papi/radius/psk", {"profile": "staff-psk"})
+        check("PSK readable by PKI admins", st == 200 and k["psk"] == PSK, (st, k))
         repo = os.path.join(data, "repo")
         y = open(os.path.join(repo, "radius.yaml")).read()
         log = subprocess.run(["git", "log", "-8", "--format=%s"], cwd=repo, capture_output=True, text=True).stdout
-        check("radius.yaml committed, no secret values", "ap01-hq" in y and "testing123" not in y and "radius: saved 2 rule(s)" in log, log)
+        check("radius.yaml committed, no secret values", "ap01-hq" in y and "testing123" not in y and PSK not in y and "policySets" in y
+              and "radius: saved 2 policy set(s) with 4 rule(s)" in log, log)
+        psk_file = os.path.join(data, "radius-psk.json")
+        check("PSK kept on the data volume (0600)", json.load(open(psk_file)) == {"staff-psk": PSK} and oct(os.stat(psk_file).st_mode & 0o777) == "0o600")
 
         # certificates for the logins
         certs = {}
@@ -184,8 +280,10 @@ def main():
         # bundle
         auth = {"Authorization": "Bearer " + TOKEN}
         st, bnd, h = call("GET", "/papi/sd/radius/bundle", headers=auth)
-        check("bundle", st == 200 and bnd["version"] == 1 and bnd["serverName"] == "radius.test" and len(bnd["certs"]) == 5
+        check("bundle", st == 200 and bnd["version"] == 1 and bnd["schema"] == 2 and bnd["serverName"] == "radius.test" and len(bnd["certs"]) == 5
               and bnd["devices"]["pve02-hq"]["enabled"] is False and bnd["nas"][0]["secret"] == "ap01-hq" and "secret" not in json.dumps(bnd["defaults"]), bnd)
+        check("bundle: MACs, identity groups, PSK", bnd["macs"].get("3c:22:fb:00:00:01") == "printer-1"
+              and bnd["devices"]["printer-1"]["identityGroups"] == ["printers", "iot"] and bnd["psk"] == {"staff-psk": PSK}, {k: bnd.get(k) for k in ("macs", "psk")})
         check("bundle: CRL serials", certs["dc01-hq"][2] in bnd["crl"]["serials"], bnd["crl"])
         check("bundle: ETag / 304", call("GET", "/papi/sd/radius/bundle", headers=dict(auth, **{"If-None-Match": h["ETag"]}))[0] == 304)
 
@@ -233,17 +331,23 @@ def main():
         check("agent: accept with VLAN", r.get("request:ICC-Decision") == "accept" and r.get("reply:Tunnel-Private-Group-Id") == "20"
               and r.get("reply:Filter-Id") == "srv-acl", r)
         check("agent: revoked -> reject", authz(certs["dc01-hq"][2])["request:ICC-Decision"] == "reject")
+        req = urllib.request.Request(f"http://127.0.0.1:{AGENT_PORT}/authz", method="POST", headers={"Content-Type": "application/json"},
+                                     data=json.dumps({"User-Name": {"value": ["3c22fb000002"]}, "Calling-Station-Id": {"value": ["3C-22-FB-00-00-02"]},
+                                                      "Called-Station-Id": {"value": ["AA-BB-CC-DD-EE-FF:Staff-PSK"]}, "ICC-NAS": {"value": ["ap01-hq"]}}).encode())
+        r = json.loads(urllib.request.urlopen(req, timeout=5).read())
+        check("agent: iPSK reply (Cisco-AVPair added twice)", r.get("request:ICC-Decision") == "accept"
+              and r.get("reply:Cisco-AVPair") == {"op": "+=", "value": ["psk-mode=ascii", "psk=" + PSK]}, r)
         try:
             urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{AGENT_PORT + 10}/authz", method="POST", data=b"{}"), timeout=5)
             check("metrics port does not answer decisions", False)
         except urllib.error.HTTPError as ex:
             check("metrics port does not answer decisions", ex.code == 404)
         m = urllib.request.urlopen(f"http://127.0.0.1:{AGENT_PORT + 10}/metrics", timeout=5).read().decode()
-        check("agent metrics", 'icc_radius_logins_total{agent="radius-0",decision="accept"} 1' in m, m)
+        check("agent metrics", 'icc_radius_logins_total{agent="radius-0",decision="accept"} 2' in m, m)
 
         # real EAP-TLS through FreeRADIUS
         have = shutil.which("freeradius") or shutil.which("radiusd")
-        if have and shutil.which("eapol_test"):
+        if have and shutil.which("eapol_test") and shutil.which("radclient"):
             rad = os.path.join(ROOT, "charts", "infra-command-center", "files", "radius")
             renv = dict(os.environ, ICC_RADIUS_RUN_DIR=run, ICC_RADIUS_AGENT_URL=f"http://127.0.0.1:{AGENT_PORT}", ICC_RADIUS_AUTH_PORT=str(AUTH_PORT),
                         ICC_RADIUS_ACCT_PORT=str(AUTH_PORT + 1), ICC_RADIUS_RADDB=rad)
@@ -266,6 +370,26 @@ def main():
             # a certificate from another CA never reaches the policy
             P.ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "rogue.key", "-out", "rogue.crt", "-days", "2", "-subj", "/CN=rogue", cwd=tmp)
             check("EAP-TLS: untrusted CA -> reject", not eapol(tmp, "rogue", os.path.join(tmp, "rogue.crt"), os.path.join(tmp, "rogue.key"), ca)[0])
+            # MAB and iPSK through FreeRADIUS (PAP and CHAP, the password is the MAC)
+            ok, out = radclient(AUTH_PORT, {"User-Name": "3c-22-fb-00-00-01", "User-Password": "3c-22-fb-00-00-01", "Calling-Station-Id": "3C-22-FB-00-00-01",
+                                            "Service-Type": "Call-Check", "NAS-Port-Type": "Ethernet"})
+            check("MAB: printer accepted, IoT VLAN 40", ok and 'Tunnel-Private-Group-Id:0 = "40"' in out, out[-1500:] + open(os.path.join(tmp, "radiusd.log")).read()[-2000:])
+            ok, out = radclient(AUTH_PORT, {"User-Name": "3c22fb000001", "CHAP-Password": "3c22fb000001", "Calling-Station-Id": "3c22fb000001"})
+            check("MAB: CHAP works too", ok, out[-1200:])
+            ok, out = radclient(AUTH_PORT, {"User-Name": "3c22fb000001", "User-Password": "guess", "Calling-Station-Id": "3c22fb000001"})
+            check("MAB: password must be the MAC", not ok, out[-800:])
+            ok, out = radclient(AUTH_PORT, {"User-Name": "3c22fb000099", "User-Password": "3c22fb000099", "Calling-Station-Id": "3c22fb000099"})
+            check("MAB: unknown MAC rejected", not ok, out[-800:])
+            ok, out = radclient(AUTH_PORT, {"User-Name": "alice", "User-Password": "alice", "Calling-Station-Id": "3c22fb000001"})
+            check("PAP with a user name is not MAB -> reject", not ok, out[-800:])
+            ok, out = radclient(AUTH_PORT, {"User-Name": "3c22fb000002", "User-Password": "3c22fb000002", "Calling-Station-Id": "3C-22-FB-00-00-02",
+                                            "Called-Station-Id": "AA-BB-CC-DD-EE-FF:Staff-PSK"})
+            check("iPSK: Access-Accept carries the PSK (Cisco, Aruba, Tunnel-Password) and VLAN 50",
+                  ok and 'Cisco-AVPair = "psk-mode=ascii"' in out and f'Cisco-AVPair = "psk={PSK}"' in out and "Aruba-MPSK-Passphrase" in out
+                  and "Tunnel-Password" in out and 'Tunnel-Private-Group-Id:0 = "50"' in out, out[-2000:] + open(os.path.join(tmp, "radiusd.log")).read()[-2000:])
+            ok, out = radclient(AUTH_PORT, {"User-Name": "3c22fb000001", "User-Password": "3c22fb000001", "Calling-Station-Id": "3c22fb000001",
+                                            "Called-Station-Id": "AA-BB-CC-DD-EE-FF:Staff-PSK"})
+            check("iPSK: a MAC outside the identity group gets the set's default (deny)", not ok, out[-800:])
             # policy change without a FreeRADIUS restart: switch pve01 off, wait for the agent's next poll
             call("POST", "/papi/radius/device", {"device": "pve01-hq", "enabled": False})
             time.sleep(7)
@@ -282,9 +406,9 @@ def main():
             st, v, _ = call("GET", "/papi/radius?device=ap01-hq")
             check("device view: NAS card", st == 200 and v["nas"]["ip"] == "127.0.0.1" and v["nasEvents"], (st, v.get("nas")))
         elif os.environ.get("ICC_RADIUS_TEST_REQUIRE") == "1":
-            check("freeradius + eapol_test installed", False)
+            check("freeradius + eapol_test + radclient installed", False)
         else:
-            print("skip EAP-TLS logins: freeradius or eapol_test not installed")
+            print("skip EAP-TLS / MAB logins: freeradius, eapol_test or radclient not installed")
     finally:
         for p in reversed(procs):
             p.terminate()

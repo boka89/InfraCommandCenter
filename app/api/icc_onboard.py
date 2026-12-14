@@ -31,6 +31,7 @@ import uuid
 from xml.sax.saxutils import escape as xesc
 
 import icc_pki
+import icc_radius_policy
 
 E = os.environ.get
 DATA = E("ICC_DATA_DIR", "/data")
@@ -42,7 +43,9 @@ WEBHOOK_BIND = E("ICC_ONBOARD_WEBHOOK_BIND", "0.0.0.0")
 CHALLENGE_GRACE_S = 15 * 60       # a SCEP challenge may be retried this long after its first use (devices retry)
 TICKET_S = 300                    # download tickets: single use, 5 minutes
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
-PLATFORMS = {"ios": "iPhone / iPad", "macos": "Mac", "windows": "Windows", "android": "Android", "other": "Other (Linux, ...)"}
+PLATFORMS = {"ios": "iPhone / iPad", "macos": "Mac", "windows": "Windows", "android": "Android", "other": "Other (Linux, ...)",
+             "iot": "Printer / camera / IoT"}
+ONBOARD_PLATFORMS = ("ios", "macos", "windows", "android", "other")  # what the onboarding page offers (iot: MAB only)
 STATUS = ("pending", "enrolled")
 HEAD = "# Endpoints (BYOD phones, tablets, laptops) onboarded with Inventory > Endpoints. Public data only: onboarding links\n" \
        "# and SCEP challenges are kept hashed on ICC's data volume, private keys never leave the device.\n"
@@ -114,6 +117,20 @@ def validate_endpoint(b, taken):
         eid = f"{base}-{n}"
     site = str(b.get("site") or "").strip()[:40]
     return {"id": eid, "name": name, "owner": owner, "platform": platform, **({"site": site} if site else {})}
+
+
+def validate_mac(v, macs_taken, own=""):
+    """'' (no MAC) or the normalized MAC; unique among endpoints (macs_taken: {mac: endpoint id})"""
+    if v in (None, ""):
+        return ""
+    mac = icc_radius_policy.norm_mac(v)
+    if not mac:
+        raise ValueError(f"“{str(v)[:40]}” is not a MAC address (e.g. 3c:22:fb:12:34:56).")
+    if int(mac[:2], 16) & 1:
+        raise ValueError("That is a multicast MAC address, not a device's.")
+    if macs_taken.get(mac) and macs_taken[mac] != own:
+        raise ValueError(f"The MAC address {mac} already belongs to {macs_taken[mac]}.")
+    return mac
 
 
 # ------------------------------------------------------------------ links and SCEP challenges (data volume)

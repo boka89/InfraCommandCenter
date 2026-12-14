@@ -6,7 +6,7 @@
 - writes the files FreeRADIUS reads (ICC_RADIUS_RUN_DIR): clients.conf (NAS secrets from ICC_RADIUS_NAS_SECRETS_DIR,
   never from the bundle), ca.pem, and the server certificate it gets from ICC (key generated here, renewed at 2/3 of
   its lifetime)
-- answers FreeRADIUS' post-auth call on ICC_RADIUS_LISTEN (rlm_rest, JSON) with the decision from icc_radius_policy
+- answers FreeRADIUS' post-auth call (EAP-TLS and MAB, iPSK included) on ICC_RADIUS_LISTEN (rlm_rest, JSON) with the decision from icc_radius_policy
 - sends login events and its health to ICC; serves Prometheus metrics on ICC_RADIUS_METRICS_LISTEN
 Standard library + the openssl CLI.
 """
@@ -209,7 +209,7 @@ def poll_once():
     with _lock:
         S.update(bundle=b, etag=b.get("etag", ""), bundleAt=time.time(), bundleError="")
     apply(b)
-    log("bundle", b.get("etag"), f"{len(b.get('policies') or [])} rules, {len(b.get('certs') or {})} certificates, {len(b.get('nas') or [])} NAS")
+    log("bundle", b.get("etag"), f"{len(b.get('policySets') or [])} policy sets, {len(b.get('certs') or {})} certificates, {len(b.get('nas') or [])} NAS")
     return True
 
 
@@ -264,11 +264,19 @@ def attr(req, name):
     return str(v or "")
 
 
+def request_method(req):
+    """EAP (only EAP-TLS is configured) when the request carries EAP or a client certificate, otherwise MAB"""
+    if attr(req, "TLS-Client-Cert-Serial") or attr(req, "EAP-Message") or attr(req, "EAP-Type"):
+        return "eap-tls"
+    return "mab"
+
+
 def _event(d, req, extra=None):
     ev = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "decision": d["decision"], "reason": d["reason"],
           "device": d.get("device", ""), "policy": d.get("policy", ""), "serial": d.get("serial", ""), "nas": attr(req, "ICC-NAS"),
-          "ssid": pol.ssid_of(attr(req, "Called-Station-Id")), "mac": attr(req, "Calling-Station-Id"),
-          "cn": attr(req, "TLS-Client-Cert-Common-Name"), "vlan": (d.get("reply") or {}).get("Tunnel-Private-Group-Id", "")}
+          "ssid": pol.ssid_of(attr(req, "Called-Station-Id")), "mac": d.get("mac") or pol.norm_mac(attr(req, "Calling-Station-Id")) or attr(req, "Calling-Station-Id"),
+          "cn": attr(req, "TLS-Client-Cert-Common-Name"), "vlan": (d.get("reply") or {}).get("Tunnel-Private-Group-Id", ""),
+          "method": d.get("method", ""), "policySet": d.get("policySet", ""), "rule": d.get("rule", ""), "profile": d.get("profile", "")}
     ev.update(extra or {})
     with _lock:
         _events.append(ev)
@@ -321,19 +329,25 @@ class H(BaseHTTPRequestHandler):
         req = self.body()
         if self.path == "/authz":
             b = S["bundle"]
+            q = {"method": request_method(req), "serial": attr(req, "TLS-Client-Cert-Serial"), "nas": attr(req, "ICC-NAS"),
+                 "ssid": pol.ssid_of(attr(req, "Called-Station-Id")), "user": attr(req, "User-Name"), "mac": attr(req, "Calling-Station-Id")}
             if b is None:
-                d = {"decision": "reject", "reason": "The agent has no policy bundle yet.", "serial": attr(req, "TLS-Client-Cert-Serial")}
+                d = {"decision": "reject", "reason": "The agent has no policy bundle yet.", "serial": q["serial"], "method": q["method"]}
             else:
-                d = pol.decide(b, {"serial": attr(req, "TLS-Client-Cert-Serial"), "nas": attr(req, "ICC-NAS"),
-                                   "ssid": pol.ssid_of(attr(req, "Called-Station-Id"))})
+                d = pol.decide(b, q)
             _event(d, req)
             out = {"request:ICC-Decision": d["decision"], "request:ICC-Reason": d["reason"][:200]}
             if d["decision"] == "accept":
-                out.update({"reply:" + k: v for k, v in (d.get("reply") or {}).items()})
+                for k, v in (d.get("reply") or {}).items():
+                    # several values of one attribute (Cisco-AVPair psk-mode + psk) are added, not overwritten
+                    out["reply:" + k] = {"op": "+=", "value": v} if isinstance(v, list) else v
             return self.send(200, out)
         if self.path == "/failed":
-            why = attr(req, "Module-Failure-Message") or "EAP-TLS failed before a policy decision (certificate not trusted, or TLS error)."
-            d = {"decision": "reject", "reason": why[:200], "serial": pol.norm_serial(attr(req, "TLS-Client-Cert-Serial")) if attr(req, "TLS-Client-Cert-Serial") else ""}
+            m = request_method(req)
+            why = attr(req, "Module-Failure-Message") or ("EAP-TLS failed before a policy decision (certificate not trusted, or TLS error)." if m == "eap-tls"
+                                                          else "MAB failed before a policy decision (the password must be the MAC address).")
+            d = {"decision": "reject", "reason": why[:200], "method": m,
+                 "serial": pol.norm_serial(attr(req, "TLS-Client-Cert-Serial")) if attr(req, "TLS-Client-Cert-Serial") else ""}
             with _lock:
                 S["failed"] += 1
             _event(d, req)

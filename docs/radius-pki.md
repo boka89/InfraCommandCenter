@@ -1,16 +1,16 @@
-# RADIUS and PKI (EAP-TLS)
+# RADIUS and PKI (EAP-TLS, MAB, iPSK)
 
-> **Status: in development.** Ready: the certificate authority (device certificates issued and revoked from ICC, public CRL), the RADIUS servers (FreeRADIUS, two pods, EAP-TLS with rules, VLAN assignment and a login log) and self-service onboarding of BYOD endpoints (iPhone, iPad, Mac, Windows, Android, Linux) without an MDM. The plan is in the [roadmap](../ROADMAP.md).
+> **Status: in development.** Ready: the certificate authority (device certificates issued and revoked from ICC, public CRL), the RADIUS servers (FreeRADIUS, two pods; EAP-TLS, MAB and iPSK with Cisco ISE-style policy sets, authorization profiles, VLAN assignment and a live log) and self-service onboarding of BYOD endpoints (iPhone, iPad, Mac, Windows, Android, Linux) without an MDM. The plan is in the [roadmap](../ROADMAP.md).
 
-Devices on the network get a machine certificate from ICC's certificate authority and authenticate with it on switch ports and Wi-Fi (802.1X, EAP-TLS). There is no separate RADIUS inventory: every device in `inventory.yaml` has a **RADIUS** tab, and the **Policy** menu holds the BYOD endpoints, the network devices, the rules, the NAS clients, the login log, the CA and all certificates.
+Devices on the network get a machine certificate from ICC's certificate authority and authenticate with it on switch ports and Wi-Fi (802.1X, EAP-TLS). Devices that cannot do 802.1X (printers, cameras, IoT) log in with their MAC address (MAB), and Wi-Fi with identity PSKs (iPSK) gives each group of devices its own passphrase on one SSID. There is no separate RADIUS inventory: every device in `inventory.yaml` has a **RADIUS** tab, and the **Policy** menu holds the BYOD endpoints, the network devices, the rules, the NAS clients, the login log, the CA and all certificates.
 
 The Policy menu:
 
 | Submenu | File | What it holds |
 |---|---|---|
-| Endpoints | `endpoints.yaml` | BYOD phones, tablets and laptops with a free, nestable group hierarchy (`groups:` in the same file) |
-| Network devices | `netgroups.yaml` | The inventory's switches, APs, firewalls and gateways (`type: network`), grouped any way you like |
-| RADIUS rules / NAS clients / Logins | `radius.yaml`, `radius-devices.yaml` | The EAP-TLS policy, the NAS clients and the login log |
+| Endpoints | `endpoints.yaml` | BYOD phones, tablets and laptops (onboarding link, certificate) and devices known only by their MAC address (MAB, iPSK), in nestable **identity groups** (`groups:` in the same file) |
+| Network devices | `netgroups.yaml` | The inventory's switches, APs, firewalls and gateways (`type: network`) in **network device groups**, and their RADIUS secret names (NAS clients) |
+| RADIUS policy / RADIUS Logs | `radius.yaml`, `radius-devices.yaml` | Policy sets, authorization rules and profiles, the RADIUS servers, and the live log |
 | Certificate authority | `cert-templates.yaml` | Root and intermediate, the CRL, and the signing templates (three predefined, plus your own) |
 | Certificates | `pki/certs/` | Every certificate; issuing from a CSR (with or without a device, with a template) sits on top of the page |
 
@@ -86,12 +86,13 @@ Uncomment the three `./pki/...` mounts of the `icc` service and the `ICC_PKI_*` 
 
 ## Use
 
-- **Policy › RADIUS rules**: the RADIUS servers and their health, the ordered rules (first match wins), the defaults and a "which rule matches?" tester.
-- **Policy › NAS clients**: switches, access points and firewalls allowed to send RADIUS requests (inventory devices, source IP, secret name).
-- **Policy › Logins**: the last logins with the result, the reason, the rule, NAS, SSID, client MAC, VLAN and the RADIUS server that answered.
+- **Policy › Endpoints**: identity groups (a tree), endpoints added with an onboarding link (certificate) or with a MAC address only (MAB, iPSK), edit (name, owner, MAC, group, system).
+- **Policy › Network devices**: network device groups, name/role/address overrides, and the RADIUS secret name that makes a device a NAS client.
+- **Policy › RADIUS policy**, laid out like Cisco ISE: **Policy Sets** (conditions, allowed protocols, hits; open one for its Authentication and Authorization Policy), **Authorization Profiles** (the results) and **RADIUS servers** (health, server certificate renewal, the expired-CRL setting). A "which rule matches?" tester for EAP-TLS and MAB.
+- **Policy › RADIUS Logs**: the last logins with the result, the method, policy set › rule › profile, the reason, NAS, SSID, client MAC, VLAN and the RADIUS server that answered.
 - **Policy › Certificate authority**: root and intermediate (subject, validity, fingerprint), the CRL (published, next update, number revoked) and its public URLs.
 - **Policy › Certificates**: every certificate with search and filters (active, expiring within 30 days, revoked, expired); **Revoke** with a reason and a confirmation.
-- **Inventory › device › RADIUS**: the device's certificates, its RADIUS settings (logins allowed, a pinned rule, a VLAN override), which rule applies today, its last logins (and for a NAS, the last requests through it), and **Issue a machine certificate**:
+- **Inventory › device › RADIUS**: the device's certificates, its RADIUS settings (logins allowed, a pinned authorization profile, a VLAN override), which rule applies today, its last logins (and for a NAS, the last requests through it), and **Issue a machine certificate**:
   - *Sign a CSR*: paste a CSR made on the device. The certificate gets the CSR's names plus the device URN.
   - *Generate key + certificate*: for devices that cannot make a key. ICC creates the key, returns a password-protected `.p12` (key, certificate, chain) as a download and keeps nothing.
 
@@ -99,14 +100,37 @@ Every issue and revocation is a commit (`pki: issued certificate … (by <login>
 
 ## RADIUS
 
+### The policy model (like Cisco ISE)
+
+- **Policy sets**, in order: the first enabled set whose conditions hold takes the request. Each set allows **EAP-TLS**, **MAB** or both, says what happens to a MAC that is not under Endpoints (*reject*, or *continue* with the identity group **Unknown**), and holds its **authorization rules** plus a **Default** result. The last set, **Default**, has no conditions.
+- **Authorization rules**, in order: the first enabled rule whose conditions all hold gives its **authorization profile**; none matches → the set's Default result.
+- **Conditions** (all must hold; several values in one condition = any of them): IdentityGroup (endpoint identity group; a parent group matches its subgroups), authentication method, SSID, Network Device Group of the NAS (parents included), NAS, site, device type, the network device group and role of a device that logs in itself.
+- **Authorization profiles**: ACCESS_ACCEPT or ACCESS_REJECT; VLAN (`Tunnel-Type`, `Tunnel-Medium-Type`, `Tunnel-Private-Group-Id`), ACL (`Filter-Id`), reauthentication (`Session-Timeout`), and an **identity PSK**. `PermitAccess` and `DenyAccess` are built in.
+- A device's RADIUS tab can **pin a profile** (skips the rules) and override the VLAN.
+
+`radius.yaml` written before policy sets (a flat `policies:` list) still works: it reads as one **Default** policy set that allows EAP-TLS only, each old rule becoming a rule and a profile of the same id; the first save writes the new form.
+
 ### How a login is decided
 
-1. FreeRADIUS runs the EAP-TLS handshake: the client certificate must chain to the ICC root. Anything else (another CA, no certificate, PEAP or PAP) is rejected right there.
-2. FreeRADIUS asks the agent in the same pod (localhost, no network hop). The agent rejects the login if the certificate is revoked (in the CRL or marked revoked in ICC), expired, unknown to ICC, a server certificate, or its device is no longer in the inventory, or if RADIUS is switched off for that device.
-3. The device's pinned rule applies if it has one, otherwise the first enabled rule whose conditions all match: device type, site, NAS, SSID (empty condition = any).
-4. *Accept* returns the VLAN (`Tunnel-Type`, `Tunnel-Medium-Type`, `Tunnel-Private-Group-Id`), `Filter-Id` and `Session-Timeout` when set; a device VLAN override wins over the rule's VLAN. *Reject*, or no rule matched with the default "reject", refuses the login.
+1. **EAP-TLS**: FreeRADIUS runs the handshake; the client certificate must chain to the ICC root. The agent then rejects it if it is revoked (CRL or ICC), expired, unknown to ICC, a server certificate, or its device is gone.
+2. **MAB**: the switch or Wi-Fi controller sends the client MAC as user name and password (PAP or CHAP; `aabbccddeeff`, `aa-bb-…`, `aa:bb:…` or `aabb.ccdd.eeff`). FreeRADIUS checks that the password equals the user name, the agent that both are the `Calling-Station-Id` MAC, and looks the MAC up under Endpoints. Anything else (PEAP, a user name and password) is rejected.
+3. RADIUS switched off for the device → reject. Then the policy set, the allowed method, the unknown-MAC choice, the pinned profile or the first matching rule, and the profile decide.
+4. *Accept* returns the profile's attributes; a device VLAN override wins over the profile's VLAN.
 
-Rule, device and revocation changes reach both RADIUS servers within one poll (15 s) without restarting them. NAS client and CA chain changes restart FreeRADIUS in that pod (about a second; the other pod keeps answering).
+### iPSK Wi-Fi (identity PSK)
+
+One SSID, a different passphrase per group of devices (staff phones, IoT, guests), without 802.1X on the clients:
+
+1. On the controller, set the SSID to WPA2/WPA3-Personal with **MAC filtering / MAC authentication against RADIUS** (Cisco: "MAC filtering" + AAA override, PSK format ASCII; Aruba: MPSK with RADIUS; Meraki: "Identity PSK with RADIUS").
+2. Add the devices under **Policy › Endpoints** with their MAC address, in an identity group.
+3. Make an **authorization profile** with **Identity PSK** set (and a VLAN if you like).
+4. Add a policy set with the condition *SSID equals <your SSID>*, allowing **MAB**, and a rule *IdentityGroup equals <group>* → that profile.
+
+The Access-Accept carries the PSK for each vendor: `Cisco-AVPair = "psk-mode=ascii"` and `"psk=<PSK>"` (Cisco WLC / Catalyst 9800), `Aruba-MPSK-Passphrase`, and `Tunnel-Password` (Meraki and others). A device whose MAC is unknown, or that matches no rule, is refused, so it cannot join with any passphrase.
+
+PSKs are secrets: `radius.yaml` only says `psk: true`. The PSK itself is on ICC's data volume (`/data/radius-psk.json`, mode 0600) and reaches the RADIUS agents only in their token-protected policy bundle (which they cache with mode 0600). PKI administrators can show it on the profile. Back it up with the data volume.
+
+Policy, endpoint, device and revocation changes reach both RADIUS servers within one poll (15 s) without restarting them. NAS client and CA chain changes restart FreeRADIUS in that pod (about a second; the other pod keeps answering).
 
 If ICC is down, the agents keep using their last bundle. If ICC **and** the CA stay down longer than the CRL's 7 days, the default "CRL expired: reject" stops all logins; set it to "accept" only if availability matters more than revocations.
 
@@ -144,9 +168,9 @@ This runs one RADIUS server on the ICC host (UDP 1812/1813). For the second one,
 
 ### Switches, access points and clients
 
-- **NAS**: add both RADIUS servers (their two addresses, port 1812, the shared secret) to the switch, AP controller or firewall, and the device to **Policy › NAS clients** with the address its requests come from. For dynamic VLANs, the switch port or SSID must allow the VLANs your rules return.
+- **NAS**: add both RADIUS servers (their two addresses, port 1812, the shared secret) to the switch, AP controller or firewall, and give the device a RADIUS secret name on **Policy › Network devices** (the address its requests come from is the device's IP, or an override). For dynamic VLANs, the switch port or SSID must allow the VLANs your profiles return. For MAB, enable MAC authentication on the port or SSID (Cisco: `mab`, `authentication order dot1x mab`); the NAS must send `Calling-Station-Id`.
 - **Clients**: trust the ICC root (`/pki/root.crt`) for the Wi-Fi / 802.1X profile and pin the server name (`radius.serverName`). Without the pin, a rogue access point with any certificate from a public CA could pose as your RADIUS server.
-- **Identity**: any outer identity works; the certificate identifies the device.
+- **Identity**: any outer identity works for EAP-TLS; the certificate identifies the device. For MAB, the MAC address is the identity.
 
 ## Onboarding endpoints (BYOD, no MDM)
 
@@ -223,12 +247,15 @@ The internal port (8081, cluster-only) also serves `/sd/pki/intermediate.crl` an
 | `POST /papi/pki/issue` | `{device, mode: "csr", csr}` or `{device, mode: "keygen", password, dns: [...]}`, optional `days` → record + PEM (+ base64 `p12`) |
 | `POST /papi/pki/revoke` | `{serial, reason, confirm: true}`; reasons: `unspecified`, `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` |
 
-| `GET /papi/radius[?device=<id>]` | Rules, NAS clients, defaults, RADIUS servers, the last logins; with `device`: that device's settings, the rules to pin, its NAS entry and last logins |
-| `POST /papi/radius/save` | `{section: "policies" \| "nasClients" \| "defaults", value}` (whole section, validated; a rule pinned on a device cannot be deleted) |
-| `POST /papi/radius/device` | `{device, enabled, policy, vlan}` |
-| `POST /papi/radius/test` | `{device, nas, ssid}` → the decision for a valid certificate of that device |
+| `GET /papi/radius[?device=<id>]` | Policy sets, profiles (PSKs only as `pskSet`), NAS clients, defaults, identity and network device groups, RADIUS servers, hits, the last logins; with `device`: that device's settings, the profiles to pin, its NAS entry and last logins |
+| `POST /papi/radius/save` | `{section: "policySets" \| "profiles" \| "nasClients" \| "defaults", value}` (whole section, validated; a profile used by a rule or pinned on a device cannot be deleted; a profile's new PSK goes in `pskValue`) |
+| `POST /papi/radius/psk` | `{profile}` → its PSK (PKI administrators, logged) |
+| `POST /papi/radius/device` | `{device, enabled, profile, vlan}` |
+| `POST /papi/radius/test` | `{method: "eap-tls", device, nas, ssid}` or `{method: "mab", mac, nas, ssid}` → the decision (PSKs masked) |
 | `GET /papi/endpoints` | Endpoints with link state and certificate summary, onboarding settings, whether SCEP is on |
-| `POST /papi/endpoints/create` | `{name, owner, platform: ios\|macos\|windows\|android\|other, site, id?}` → endpoint + link (shown once) |
+| `POST /papi/endpoints/create` | `{name, owner, platform: ios\|macos\|windows\|android\|other\|iot, site, group, id?}` → endpoint + link (shown once); `{mode: "mab", mac, name?, owner, platform, group}` → endpoint without a link |
+| `POST /papi/endpoints/update` | `{id, name?, owner?, mac?, group?, platform?}` |
+| `POST /papi/endpoints/groups` | `{groups: [{id, name, parent}], assign: {endpoint: group}}`: the identity group tree |
 | `POST /papi/endpoints/link` | `{id}` → a new link (the old one stops working); `{id, revoke: true}` cancels the link |
 | `POST /papi/endpoints/delete` | `{id, confirm: true}`: revokes its certificates, removes it and its RADIUS settings |
 | `POST /papi/endpoints/settings` | `{value: {ssid, hidden, wired, linkDays, certDays, help}}` |

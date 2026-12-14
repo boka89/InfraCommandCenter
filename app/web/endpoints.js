@@ -6,7 +6,7 @@
    Data: /papi/endpoints. SPDX-License-Identifier: Apache-2.0 */
 (() => {
   const X = (S.endpoints = { data: null, err: "", note: "", busy: "", loading: false, link: null, arm: "", form: { name: "", owner: "", platform: "ios", site: "" }, set: null, q: "",
-    sel: "", g: null });
+    sel: "", g: null, mode: "link", mab: { mac: "", name: "", owner: "", platform: "iot", group: "" }, ed: "", edf: null });
   const rerender = () => { if (POLICY_ROUTES.includes(current) || current === "item") render(); };
   const day = (iso) => (iso ? String(iso).slice(0, 10) : "—");
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -27,6 +27,7 @@
     catch (e) { X.err = e.message; }
     X.busy = ""; rerender();
   }
+  const freshG = () => ({ groups: clone(X.data.groups || []), assign: Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""])) });
   const gDirty = () => X.g && X.data && (JSON.stringify(X.g.groups) !== JSON.stringify(X.data.groups || []) ||
     JSON.stringify(X.g.assign) !== JSON.stringify(Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""]))));
   /* the endpoints visible in the selected group ("" = all), following the pending assignment edits */
@@ -39,10 +40,19 @@
   };
   async function act(path, body, busy, after) {
     X.busy = busy; X.err = ""; X.note = ""; rerender();
-    try { const r = await papi("POST", path, body); if (r.view || r.endpoints) X.data = r.view || r; after && after(r); }
+    try {
+      const r = await papi("POST", path, body), keep = gDirty();
+      if (r.view || r.endpoints) { X.data = r.view || r; if (!keep) X.g = freshG(); } // pending group edits survive other actions
+      after && after(r);
+    }
     catch (e) { X.err = e.message; }
     X.busy = ""; rerender();
   }
+  const createMab = () => act("/endpoints/create", { mode: "mab", ...X.mab, group: X.mab.group || (X.sel || "") }, "create", (r) => {
+    X.note = `Added ${r.endpoint.name} (${r.endpoint.mac}). It logs in with MAB as soon as a policy set allows MAB and a rule matches it.`;
+    X.mab = { mac: "", name: "", owner: "", platform: X.mab.platform, group: X.mab.group };
+  });
+  const saveEdit = () => act("/endpoints/update", { id: X.ed, ...X.edf }, "edit", () => { X.note = "Endpoint saved."; X.ed = ""; X.edf = null; });
   const create = () => act("/endpoints/create", X.form, "create", (r) => {
     X.link = { id: r.endpoint.id, name: r.endpoint.name, url: absolute(r.link), days: r.expiresDays };
     X.form = { name: "", owner: "", platform: X.form.platform, site: X.form.site };
@@ -73,11 +83,11 @@
   function actions(e, d) {
     if (!d.canManage) return "";
     if (X.arm === e.id) return `<button class="sm acc-confirm" data-ep-del="${esc(e.id)}" ${X.busy ? "disabled" : ""}>${X.busy === "delete" ? "Removing…" : `Remove, revoke ${e.activeCerts} cert(s)`}</button> <button class="ghost sm" data-ep-arm="">Keep</button>`;
-    return `<button class="ghost sm" data-ep-link="${esc(e.id)}" ${X.busy ? "disabled" : ""}>${X.busy === "link:" + e.id ? "…" : "New link"}</button>${e.link.state === "active" ? ` <button class="ghost sm" data-ep-unlink="${esc(e.id)}" ${X.busy ? "disabled" : ""}>Cancel link</button>` : ""} <button class="ghost sm" data-ep-arm="${esc(e.id)}" ${X.busy ? "disabled" : ""}>Remove</button>`;
+    return `<button class="ghost sm" data-ep-edit="${esc(e.id)}" ${X.busy ? "disabled" : ""}>${X.ed === e.id ? "Close" : "Edit"}</button> <button class="ghost sm" data-ep-link="${esc(e.id)}" ${X.busy ? "disabled" : ""} title="A one-time onboarding link for a certificate (EAP-TLS)">${X.busy === "link:" + e.id ? "…" : "New link"}</button>${e.link.state === "active" ? ` <button class="ghost sm" data-ep-unlink="${esc(e.id)}" ${X.busy ? "disabled" : ""}>Cancel link</button>` : ""} <button class="ghost sm" data-ep-arm="${esc(e.id)}" ${X.busy ? "disabled" : ""}>Remove</button>`;
   }
   function table(d) {
     const q = X.q.toLowerCase();
-    const rows = d.endpoints.filter((e) => inSel(e) && (!q || [e.id, e.name, e.owner, e.platform].join(" ").toLowerCase().includes(q)));
+    const rows = d.endpoints.filter((e) => inSel(e) && (!q || [e.id, e.name, e.owner, e.platform, e.mac].join(" ").toLowerCase().includes(q)));
     const soon = (e) => e.notAfter && Date.parse(e.notAfter) - Date.now() < 30 * 864e5;
     const gsel = (e) => {
       if (!d.canManage) return esc(((X.g.groups.find((g) => g.id === (X.g.assign[e.id] || "")) || {}).name) || "—");
@@ -85,19 +95,43 @@
         X.g.groups.map((g) => `<option value="${esc(g.id)}" ${(X.g.assign[e.id] || "") === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select>`;
     };
     return `<div class="filters"><input type="search" id="ep-q" placeholder="Name, owner, system…" value="${esc(X.q)}"><span class="sp"></span><span class="faint">${rows.length} of ${d.endpoints.length} · <span class="mono">${esc(d.file)}</span></span></div>
-      <div class="card pad0 scroll"><table class="tbl acc-tbl"><thead><tr><th>Endpoint</th><th>Owner</th><th>Group</th><th>System</th><th>Status</th><th>Certificate</th><th>Onboarding</th><th></th></tr></thead><tbody>
+      <div class="card pad0 scroll"><table class="tbl acc-tbl"><thead><tr><th>Endpoint</th><th>MAC address</th><th>Owner</th><th>Identity group</th><th>System</th><th>Status</th><th>Certificate</th><th>Onboarding</th><th></th></tr></thead><tbody>
       ${rows.map((e) => `<tr><td class="acc-who"><a href="#/item?id=${encodeURIComponent(e.id)}"><b>${esc(e.name)}</b></a><div class="sub mono">${esc(e.id)}</div></td>
-        <td>${esc(e.owner || "—")}</td><td>${gsel(e)}</td><td>${esc(d.platforms[e.platform] || e.platform)}</td>
-        <td><span class="pill ${e.status === "enrolled" ? "ok" : "idle"}">${e.status === "enrolled" ? "enrolled" : "waiting"}</span>${e.enrolledAt ? `<div class="sub">${esc(day(e.enrolledAt))} · ${esc(e.enrolledVia || "")}</div>` : ""}</td>
+        <td class="mono">${esc(e.mac || "—")}</td><td>${esc(e.owner || "—")}</td><td>${gsel(e)}</td><td>${esc(d.platforms[e.platform] || e.platform)}</td>
+        <td>${statusCell(e)}</td>
         <td>${e.activeCerts ? `until ${esc(day(e.notAfter))}${soon(e) ? ' <span class="pill warn">soon</span>' : ""}` : '<span class="faint">none</span>'}</td>
-        <td>${linkCell(e)}</td><td class="num">${actions(e, d)}</td></tr>`).join("") || `<tr><td colspan="8" class="faint">${d.endpoints.length ? (X.sel ? "No endpoints in this group." : "No matches.") : "No endpoints yet. Add one above and send its owner the link."}</td></tr>`}
+        <td>${e.status === "mab" && e.link.state === "none" ? '<span class="faint">MAC only</span>' : linkCell(e)}</td><td class="num">${actions(e, d)}</td></tr>
+        ${X.ed === e.id ? `<tr class="ise-edit"><td colspan="9">${editForm(e, d)}</td></tr>` : ""}`).join("") || `<tr><td colspan="9" class="faint">${d.endpoints.length ? (X.sel ? "No endpoints in this group." : "No matches.") : "No endpoints yet. Add one above and send its owner the link."}</td></tr>`}
       </tbody></table></div>`;
+  }
+  const statusCell = (e) => e.status === "enrolled"
+    ? `<span class="pill ok">enrolled</span>${e.enrolledAt ? `<div class="sub">${esc(day(e.enrolledAt))} · ${esc(e.enrolledVia || "")}</div>` : ""}`
+    : e.status === "mab" ? '<span class="pill ok" title="Logs in with its MAC address (MAB / iPSK)">MAB</span>' : '<span class="pill idle">waiting</span>';
+  const groupOpts = (val, none) => `<option value="">${none}</option>${ICCG.rows((X.g || {}).groups || []).map((r) => `<option value="${esc(r.g.id)}" ${val === r.g.id ? "selected" : ""}>${"\u00a0\u00a0".repeat(r.depth)}${esc(r.g.name)}</option>`).join("")}`;
+  function editForm(e, d) {
+    const f = X.edf || (X.edf = { name: e.name, owner: e.owner || "", mac: e.mac || "", group: e.group || "", platform: e.platform });
+    return `<form class="acc-add" data-ep-editform="1" style="margin:4px 0">
+      <input id="epe-name" value="${esc(f.name)}" placeholder="Name" required><input id="epe-owner" value="${esc(f.owner)}" placeholder="Owner">
+      <input id="epe-mac" class="mono" value="${esc(f.mac)}" placeholder="MAC address (for MAB / iPSK)" style="max-width:220px">
+      <select id="epe-group">${groupOpts(f.group, "(no identity group)")}</select>
+      <select id="epe-plat">${Object.entries(d.platforms).map(([k, v]) => `<option value="${k}" ${f.platform === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+      <button class="primary sm" type="submit" ${X.busy ? "disabled" : ""}>${X.busy === "edit" ? "Saving…" : "Save"}</button></form>`;
   }
   function addCard(d) {
     if (!d.canManage) return "";
-    const f = X.form;
-    if (!d.configured) return `<div class="acc-err">The CA has no provisioner key configured, endpoints cannot get certificates.</div>`;
-    return `<div class="card" style="margin-bottom:14px"><div class="title"><h2>Add an endpoint</h2></div>
+    const f = X.form, m = X.mab;
+    const seg = `<div class="seg ep-mode"><button data-ep-mode="link" class="${X.mode === "link" ? "on" : ""}">Onboarding link (certificate, EAP-TLS)</button><button data-ep-mode="mab" class="${X.mode === "mab" ? "on" : ""}">MAC address only (MAB, iPSK)</button></div>`;
+    if (X.mode === "mab") return `<div class="card" style="margin-bottom:14px"><div class="title"><h2>Add an endpoint</h2></div>${seg}
+      <form class="acc-add" data-ep-mabform="1" style="margin-top:0">
+        <input id="epm-mac" class="mono" placeholder="MAC address, e.g. 3c:22:fb:12:34:56" value="${esc(m.mac)}" required style="max-width:250px">
+        <input id="epm-name" placeholder="Name (optional), e.g. Printer 2nd floor" value="${esc(m.name)}">
+        <input id="epm-owner" placeholder="Owner (optional)" value="${esc(m.owner)}">
+        <select id="epm-plat">${Object.entries(d.platforms).map(([k, v]) => `<option value="${k}" ${m.platform === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+        <select id="epm-group" title="Identity group">${groupOpts(m.group || X.sel, "(no identity group)")}</select>
+        <button class="primary sm" type="submit" ${X.busy ? "disabled" : ""}>${X.busy === "create" ? "Adding…" : "Add endpoint"}</button></form>
+      <p class="muted acc-note">No onboarding: the switch or Wi-Fi controller sends the MAC address (MAB) and the RADIUS policy decides by the endpoint's identity group. For iPSK Wi-Fi, give the matching rule an authorization profile with a PSK (Policy › RADIUS policy › Authorization Profiles).</p></div>`;
+    if (!d.configured) return `<div class="card" style="margin-bottom:14px">${seg}<div class="acc-err">The CA has no provisioner key configured, endpoints cannot get certificates. MAC-only endpoints work.</div></div>`;
+    return `<div class="card" style="margin-bottom:14px"><div class="title"><h2>Add an endpoint</h2></div>${seg}
       <form class="acc-add" data-ep-form="1" style="margin-top:0">
         <input id="ep-name" placeholder="Name, e.g. Anna's iPhone" value="${esc(f.name)}" required>
         <input id="ep-owner" placeholder="Owner (optional)" value="${esc(f.owner)}">
@@ -124,11 +158,13 @@
     if (!(ICC().features || {}).endpoints) return hero("Endpoints", "Phones, tablets and laptops (BYOD) with a machine certificate for the network.", []) +
       `<div class="card"><div class="empty">Endpoints need the certificate authority (<span class="mono">pki.enabled</span>, docs/radius-pki.md).</div></div>`;
     if (!X.data) { load(); return hero("Endpoints", "", []) + `<div class="card"><div class="empty">${X.err ? esc(X.err) : "Loading…"}</div></div>`; }
+    if (!X.g) X.g = freshG();
     const d = X.data, n = (f) => d.endpoints.filter(f).length;
-    const treeCard = ICCG.tree({ what: "endpoints", sel: X.sel, canManage: d.canManage, busy: X.busy, groups: X.g ? X.g.groups : [],
-      members: X.g ? X.g.assign : Object.fromEntries(d.endpoints.map((e) => [e.id, e.group || ""])), file: "endpoints.yaml › groups" });
-    return hero("Endpoints", "Phones, tablets and laptops (BYOD) that onboard themselves with a one-time link: no MDM, a machine certificate each.",
-      [[d.endpoints.length, "endpoints"], [n((e) => e.status === "enrolled"), "enrolled"], [n((e) => e.status !== "enrolled"), "waiting"], [n((e) => e.link.state === "active"), "open links"]]) +
+    const treeCard = ICCG.tree({ title: "Identity Groups", what: "endpoints", sel: X.sel, canManage: d.canManage, busy: X.busy, groups: X.g ? X.g.groups : [],
+      members: X.g ? X.g.assign : Object.fromEntries(d.endpoints.map((e) => [e.id, e.group || ""])), file: "endpoints.yaml › groups",
+      hint: "RADIUS rules match on these groups (IdentityGroup · Name); a rule on a parent group also matches its subgroups." });
+    return hero("Endpoints", "Phones, tablets and laptops (BYOD) that onboard themselves with a one-time link for a machine certificate, and devices known by their MAC address (MAB, iPSK), in identity groups the RADIUS policy matches on.",
+      [[d.endpoints.length, "endpoints"], [n((e) => e.status === "enrolled"), "enrolled"], [n((e) => !!e.mac), "with MAC"], [n((e) => e.status === "pending"), "waiting"], [n((e) => e.link.state === "active"), "open links"]]) +
       msgs() + `<div class="ep-grid">${treeCard}<div>${linkCard() + addCard(d) + table(d) + settingsCard(d)}</div></div>` +
       (gDirty() ? `<div class="grp-savebar"><span>Unsaved group changes</span><button class="ghost sm" data-g-discard="1" ${X.busy ? "disabled" : ""}>Discard</button>
         <button class="primary sm" data-g-save="1" ${X.busy ? "disabled" : ""}>${X.busy === "groups" ? "Saving…" : "Save changes"}</button></div>` : "");
@@ -142,12 +178,15 @@
   }
   function details(it) {
     const d = X.data;
+    if (!X.g) X.g = freshG();
+    const gname = ((X.g.groups.find((g) => g.id === it.group) || {}).name) || "—";
     return msgs() + (X.link && X.link.id === it.id ? linkCard() : "") + `<div class="card"><div class="title"><h2>Endpoint</h2><a href="#/endpoints">All endpoints</a></div>
       <dl class="kv"><dt>Id</dt><dd class="mono">${esc(it.id)}</dd><dt>Owner</dt><dd>${esc(it.owner || "—")}</dd><dt>System</dt><dd>${esc(d.platforms[it.platform] || it.platform)}</dd>
-      <dt>Site</dt><dd>${esc(it.site || "any")}</dd><dt>Status</dt><dd>${it.status === "enrolled" ? `enrolled ${esc(day(it.enrolledAt))} (${esc(it.enrolledVia || "")})` : "waiting for the owner to use the link"}</dd>
+      <dt>MAC address</dt><dd class="mono">${esc(it.mac || "—")}</dd><dt>Identity group</dt><dd>${esc(gname)}</dd>
+      <dt>Site</dt><dd>${esc(it.site || "any")}</dd><dt>Status</dt><dd>${it.status === "enrolled" ? `enrolled ${esc(day(it.enrolledAt))} (${esc(it.enrolledVia || "")})` : it.status === "mab" ? "MAC address only (MAB / iPSK)" : "waiting for the owner to use the link"}</dd>
       <dt>Certificate</dt><dd>${it.activeCerts ? `${it.activeCerts} active, until ${esc(day(it.notAfter))}` : "none active"}</dd><dt>Onboarding</dt><dd>${linkCell(it)}</dd>
       <dt>Added</dt><dd>${esc(day(it.createdAt))} by ${esc(it.createdBy || "")}</dd></dl>
-      <div class="acc-add">${actions(it, d)}</div>
+      <div class="acc-add">${actions(it, d)}</div>${X.ed === it.id ? editForm(it, d) : ""}
       <p class="muted acc-note">A new link re-enrolls the device (new phone, expiring certificate): the older certificate is revoked once the new one is issued.</p></div>`;
   }
 
@@ -156,7 +195,7 @@
   const gDesc = (id) => [id, ...X.g.groups.filter((g) => g.parent === id).flatMap((g) => gDesc(g.id))];
   document.addEventListener("click", (e) => {
     if (current !== "endpoints" && current !== "item") return;
-    const t = e.target.closest("[data-ep-link],[data-ep-unlink],[data-ep-arm],[data-ep-del],[data-ep-close],[data-ep-copy],[data-g-add],[data-g-addroot],[data-g-del],[data-g-save]"); if (!t) return;
+    const t = e.target.closest("[data-ep-link],[data-ep-unlink],[data-ep-arm],[data-ep-del],[data-ep-close],[data-ep-copy],[data-ep-mode],[data-ep-edit],[data-g-add],[data-g-addroot],[data-g-del],[data-g-save],[data-g-discard]"); if (!t) return;
     e.preventDefault();
     if (t.dataset.gAdd !== undefined) { X.g.groups.push({ id: ICCG.genId(X.g.groups), name: "", parent: t.dataset.gAdd || "" }); return rerender(); }
     if (t.dataset.gAddroot !== undefined) { X.g.groups.push({ id: ICCG.genId(X.g.groups), name: "", parent: "" }); return rerender(); }
@@ -169,6 +208,8 @@
     }
     if (t.dataset.gSave !== undefined) return saveGroups();
     if (t.dataset.gDiscard !== undefined) { X.g = { groups: clone(X.data.groups || []), assign: Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""])) }; return rerender(); }
+    if (t.dataset.epMode) { X.mode = t.dataset.epMode; return rerender(); }
+    if (t.dataset.epEdit) { X.ed = X.ed === t.dataset.epEdit ? "" : t.dataset.epEdit; X.edf = null; return rerender(); }
     if (t.dataset.epLink) return newLink(t.dataset.epLink);
     if (t.dataset.epUnlink) return dropLink(t.dataset.epUnlink);
     if (t.dataset.epDel) return remove(t.dataset.epDel);
@@ -183,6 +224,8 @@
   });
   document.addEventListener("input", (e) => {
     const f = { "ep-name": "name", "ep-owner": "owner" }[e.target.id]; if (f) X.form[f] = e.target.value;
+    const fm = { "epm-mac": "mac", "epm-name": "name", "epm-owner": "owner" }[e.target.id]; if (fm) X.mab[fm] = e.target.value;
+    const fe = { "epe-name": "name", "epe-owner": "owner", "epe-mac": "mac" }[e.target.id]; if (fe && X.edf) X.edf[fe] = e.target.value;
     if (e.target.dataset.gName !== undefined && X.g) { const g = gFind(e.target.dataset.gName); if (g) g.name = e.target.value; return; }
     const s = { "eps-ssid": "ssid", "eps-link": "linkDays", "eps-cert": "certDays", "eps-help": "help" }[e.target.id]; if (s && X.set) X.set[s] = e.target.value;
     if (e.target.id === "ep-q") { X.q = e.target.value; render(true); const q = $("#ep-q"); if (q && document.activeElement !== q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
@@ -190,20 +233,27 @@
   document.addEventListener("change", (e) => {
     if (e.target.id === "ep-plat") X.form.platform = e.target.value;
     if (e.target.id === "ep-site") X.form.site = e.target.value;
-    if (e.target.dataset.epGrp !== undefined && X.g) { X.g.assign[e.target.dataset.epGrp] = e.target.value; return; }
+    if (e.target.id === "epm-plat") X.mab.platform = e.target.value;
+    if (e.target.id === "epm-group") X.mab.group = e.target.value;
+    if (e.target.id === "epe-group" && X.edf) X.edf.group = e.target.value;
+    if (e.target.id === "epe-plat" && X.edf) X.edf.platform = e.target.value;
+    if (e.target.dataset.gName !== undefined && X.g && current === "endpoints") return rerender(); // the save bar appears
+    if (e.target.dataset.epGrp !== undefined && X.g) { X.g.assign[e.target.dataset.epGrp] = e.target.value; return rerender(); }
     if (e.target.dataset.gParent !== undefined && X.g) {
       const id = e.target.dataset.gParent, p = e.target.value;
       if (p && gDesc(id).includes(p)) return; // never move a group under its own subtree
       const g = gFind(id); if (g) g.parent = p;
-      return;
+      return rerender();
     }
     if (e.target.id === "eps-hidden" && X.set) X.set.hidden = e.target.checked;
     if (e.target.id === "eps-wired" && X.set) X.set.wired = e.target.checked;
   });
   document.addEventListener("submit", (e) => {
     if (e.target.closest("[data-ep-form]")) { e.preventDefault(); return create(); }
+    if (e.target.closest("[data-ep-mabform]")) { e.preventDefault(); return createMab(); }
+    if (e.target.closest("[data-ep-editform]")) { e.preventDefault(); return saveEdit(); }
     if (e.target.closest("[data-ep-set]")) { e.preventDefault(); return saveSettings(); }
   });
-  window.addEventListener("hashchange", () => { X.err = ""; X.note = ""; X.arm = ""; X.g = null; X.sel = ""; if (/^#\/(endpoints|item)/.test(location.hash)) load(); });
+  window.addEventListener("hashchange", () => { X.err = ""; X.note = ""; X.arm = ""; X.g = null; X.sel = ""; X.ed = ""; X.edf = null; if (/^#\/(endpoints|item)/.test(location.hash)) load(); });
   window.ICCEndpoints = { load, get, details };
 })();

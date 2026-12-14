@@ -52,14 +52,15 @@
         ${can ? psel(g) : ""}
       </div>`;
     };
-    return `<div class="card grp-card"><div class="title"><h2>Groups</h2><span class="faint">${esc(opts.file || "")}</span></div>
+    return `<div class="card grp-card"><div class="title"><h2>${esc(opts.title || "Groups")}</h2><span class="faint">${esc(opts.file || "")}</span></div>
       <div class="grp-tree">
         <div class="grp-block${opts.sel === "" ? " grp-on" : ""}" data-g-sel=""><div class="grp-row"><span class="grp-caret"></span><b>All ${esc(opts.what)}</b><span class="sp"></span><span class="faint">${Object.keys(opts.members || {}).length}</span></div></div>
         ${rows(gs).map(item).join("") || '<div class="faint" style="padding:6px 10px">No groups yet.</div>'}
       </div>
       ${can ? `<div class="acc-add" style="margin-top:10px"><button class="ghost sm" data-g-addroot="1" ${opts.busy ? "disabled" : ""}>Add a top-level group</button>
         <span class="sp"></span><button class="primary sm" data-g-save="1" ${opts.busy ? "disabled" : ""}>${opts.busy === "groups" ? "Saving…" : "Save groups"}</button></div>
-      <p class="muted acc-note">Type the name, pick a parent to build any hierarchy, then save. Members keep their group when it is renamed; deleting it unassigns them.</p>` : ""}</div>`;
+      <p class="muted acc-note">Type the name, pick a parent to build any hierarchy, then save. Members keep their group when it is renamed; deleting it unassigns them.</p>` : ""}
+      ${opts.hint ? `<p class="muted acc-note">${esc(opts.hint)}</p>` : ""}</div>`;
   }
   window.ICCG = { rows, counts, genId, tree };
 })();

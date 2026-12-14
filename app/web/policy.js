@@ -80,7 +80,7 @@
     const crl = d.ca.crl, u = d.publicUrls;
     return `<div class="acc-cols">${caCard("Root CA", d.ca.root)}${caCard("Intermediate CA", d.ca.intermediate)}</div>
       <div class="card" style="margin-top:14px"><div class="title"><h2>Certificate revocation list</h2>${crl ? (crl.stale ? '<span class="pill bad">expired</span>' : '<span class="pill ok">current</span>') : '<span class="pill idle">none yet</span>'}</div>
-        ${crl ? `<dl class="kv"><dt>Published</dt><dd>${esc(fmtDT(Date.parse(crl.thisUpdate)))}</dd><dt>Next update</dd><dd>${esc(fmtDT(Date.parse(crl.nextUpdate)))}</dd><dt>Revoked</dt><dd>${crl.revoked}</dd></dl>` : ""}
+        ${crl ? `<dl class="kv"><dt>Published</dt><dd>${esc(fmtDT(Date.parse(crl.thisUpdate)))}</dd><dt>Next update</dt><dd>${esc(fmtDT(Date.parse(crl.nextUpdate)))}</dd><dt>Revoked</dt><dd>${crl.revoked}</dd></dl>` : ""}
         <p class="muted acc-note">Public, no sign-in: <a href="/pki/intermediate.crl">${esc(u["intermediate.crl"])}</a> · <a href="/pki/intermediate.crt">intermediate.crt</a> · <a href="/pki/root.crt">root.crt</a>. These URLs are in every certificate; RADIUS and clients fetch the CRL from there.</p>
         ${Object.entries(d.ca.errors || {}).map(([k, v]) => `<div class="acc-err">${k === "crl" ? "CRL" : "CA"}: ${esc(v)}</div>`).join("")}</div>
       ${templatesCard(d)}`;
@@ -144,7 +144,7 @@
       `<div class="card"><div class="empty">The certificate authority is not enabled. Create it with <span class="mono">scripts/icc_pki_init.sh</span> and set <span class="mono">pki.enabled</span> in the Helm values (docs/radius-pki.md).</div></div>`;
     if (!P.data) { load(); return hero("Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
     const d = P.data, n = (s) => d.certs.filter((c) => c.state === s).length;
-    return hero("Policy", "RADIUS for EAP-TLS: who may log in and on which VLAN, the certificate authority, every device certificate and the revocation list.",
+    return hero("Policy", "Network access: RADIUS policy sets for EAP-TLS, MAB and iPSK (who may log in, on which VLAN, with which PSK), the certificate authority, every device certificate and the revocation list.",
       [[n("active"), "active"], [d.certs.filter(soon).length, "expire in 30 days"], [n("revoked"), "revoked"]]) +
       (d.configured ? "" : '<div class="acc-err">The CA is reachable but ICC has no provisioner key: certificates cannot be issued or revoked (pki.provisionerSecret).</div>') +
       (d.canManage ? "" : '<div class="card pki-note">You can view certificates; issuing and revoking is limited to PKI administrators.</div>') +

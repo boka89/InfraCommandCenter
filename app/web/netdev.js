@@ -74,7 +74,7 @@
   window.netdevPage = () => {
     if (!N.data) { load(); return hero("Network devices", "", []) + `<div class="card"><div class="empty">${N.err ? esc(N.err) : "Loading…"}</div></div>`; }
     const d = N.data;
-    const treeCard = ICCG.tree({ what: "network devices", sel: N.sel, canManage: d.canManage, busy: N.busy, groups: N.g ? N.g.groups : [],
+    const treeCard = ICCG.tree({ title: "Network Device Groups", hint: "RADIUS policy sets and rules match on the group of the NAS a request comes through (DEVICE · Network Device Group), parents included.", what: "network devices", sel: N.sel, canManage: d.canManage, busy: N.busy, groups: N.g ? N.g.groups : [],
       members: N.g ? N.g.assign : Object.fromEntries(d.devices.map((x) => [x.id, d.assign[x.id] || ""])), file: d.file });
     return hero("Network devices", "Switches, access points, firewalls and gateways from the inventory, grouped any way you like — and every NAS client of the RADIUS servers.",
       [[d.devices.length, "devices"], [d.groups.length, "groups"], [Object.values(d.assign).filter(Boolean).length, "in a group"], [(d.nas || []).length, "NAS clients"]]) +
@@ -129,12 +129,15 @@
   });
   document.addEventListener("change", (e) => {
     if (current !== "netdev") return;
-    if (e.target.dataset.ndGrp !== undefined && N.g) { N.g.assign[e.target.dataset.ndGrp] = e.target.value; return; }
+    if (e.target.dataset.ndGrp !== undefined && N.g) { N.g.assign[e.target.dataset.ndGrp] = e.target.value; return rerender(); }
     if (e.target.dataset.gParent !== undefined && N.g) {
       const id = e.target.dataset.gParent, p = e.target.value;
-      if (p && gDesc(id).includes(p)) return;
+      if (p && gDesc(id).includes(p)) return rerender();
       const g = gFind(id); if (g) g.parent = p;
+      return rerender();
     }
+    // text fields update the state while typing; leaving the field re-renders, so the save bar appears
+    if (e.target.dataset.gName !== undefined || e.target.dataset.ndOv !== undefined || e.target.dataset.ndSecret !== undefined) return rerender();
   });
   window.addEventListener("hashchange", () => { N.err = ""; N.note = ""; N.g = null; N.sel = ""; if (/^#\/netdev/.test(location.hash)) load(); });
   window.ICCNetdev = { load };

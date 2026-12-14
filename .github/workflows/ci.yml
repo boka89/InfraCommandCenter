@@ -33,9 +33,11 @@ jobs:
         run: python tests/access_sync_test.py
       - name: PKI test (fake step-ca, issue, keygen, revoke, CRL)
         run: python tests/pki_test.py
-      - name: RADIUS test (policy, API, bundle, agent, EAP-TLS through FreeRADIUS with eapol_test)
+      - name: Policy groups test (endpoint and network device groups, signing templates)
+        run: python tests/policy_groups_test.py
+      - name: RADIUS test (policy sets, API, bundle, agent; EAP-TLS, MAB and iPSK through FreeRADIUS with eapol_test / radclient)
         run: |
-          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q freeradius freeradius-rest eapoltest
+          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q freeradius freeradius-rest freeradius-utils eapoltest
           sudo systemctl stop freeradius || true
           ICC_RADIUS_TEST_REQUIRE=1 python tests/radius_test.py
       - uses: actions/setup-go@v5

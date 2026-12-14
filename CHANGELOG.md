@@ -27,6 +27,15 @@ All notable changes to ICC. The format follows [Keep a Changelog](https://keepac
   - SCEP: `scripts/icc_pki_init.sh --webhook-url` (or `--add-scep` for an existing `ca.json`) adds the `icc-scep` provisioner whose webhooks call ICC's internal HTTPS listener (port 8444) to check the challenge and record the certificate; the certificate's name comes from ICC, not the device. Helm `onboarding.scep`, nginx `/scep/icc-scep`.
   - Test: `tests/onboard_test.py` (CI), including a real step-ca + SCEP enrollment with `scepclient`.
 
+- **MAB, iPSK and a Cisco ISE-style RADIUS policy** ([docs/radius-pki.md](docs/radius-pki.md#the-policy-model-like-cisco-ise)).
+  - **Policy › RADIUS policy**: Policy Sets (conditions, allowed protocols EAP-TLS / MAB, unknown-MAC handling, hits) with an Authentication and an Authorization Policy each; Authorization Profiles (ACCESS_ACCEPT/REJECT, VLAN, ACL, reauthentication timer, identity PSK, the RADIUS attributes they send); RADIUS servers. Conditions on endpoint identity groups, network device groups (parents included), method, SSID, NAS, site, device type. The tester does EAP-TLS and MAB.
+  - **MAB**: FreeRADIUS accepts a MAC as user name and password (PAP or CHAP) and the agent checks it against the `Calling-Station-Id` and the endpoints.
+  - **iPSK**: a profile's PSK goes back as `Cisco-AVPair psk-mode=ascii / psk=…`, `Aruba-MPSK-Passphrase` and `Tunnel-Password`. PSKs stay on `/data/radius-psk.json` (0600), never in Git.
+  - **Policy › Endpoints**: add an endpoint by MAC address only (no onboarding), edit endpoints (name, owner, MAC, identity group, system), "Identity Groups" tree, MAC column; new system "Printer / camera / IoT".
+  - `radius.yaml` with the older flat `policies:` list keeps working (read as a Default policy set, EAP-TLS only); device pins become profile pins.
+  - Fixed: Discard on the Endpoints group bar did nothing; the save bar of the group trees appears as soon as something changes; the CRL "Next update" row.
+  - Tests: `tests/radius_test.py` covers policy sets, MAB (PAP, CHAP) and iPSK through FreeRADIUS with `radclient`; `tests/policy_groups_test.py` now runs in CI.
+
 ## [0.5.2-beta] — 2026-12-12
 
 ### Changed
