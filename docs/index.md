@@ -27,6 +27,7 @@ Technical documentation for Infra Command Center (ICC) 0.6.1-beta. The product o
 
 | Document | Contents |
 |---|---|
+| [Sizing](sizing.md) | Pods, CPU, memory and disk for node monitoring (50–25,000 nodes) and RADIUS (1,000–25,000 endpoints); synthetic measurements and estimates |
 | [Operations](operations.md) | Health checks, logs, backup and restore, resources, troubleshooting, uninstall |
 | [Upgrading](upgrading.md) | Version pinning, Helm and Compose upgrades, rollback |
 

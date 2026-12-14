@@ -34,6 +34,10 @@ Both start with an example configuration (ACME Ltd, 2 sites, 15 nodes, 8 service
 2. Connect your AI agent (`ICC_HERMES_URL` / Helm `ai.url`). See [AI operator](docs/ai-hermes.md).
 3. Add metrics sources (node-exporter, pve-exporter, kube-state-metrics, windows_exporter). See [Monitoring](docs/monitoring.md).
 
+## Sizing
+
+How many pods, how much CPU, memory and disk to give the monitoring backend (50 to 25,000 nodes) and the RADIUS servers (1,000 to 25,000 endpoints): see [Sizing](docs/sizing.md). The figures come from synthetic measurements and estimates, not from tests on real networks.
+
 ## Documentation
 
 Start at the [documentation index](docs/index.md).
@@ -42,7 +46,7 @@ Start at the [documentation index](docs/index.md).
 |---|---|
 | Concepts | [Architecture](docs/architecture.md) · [Design system](docs/design.md) |
 | Setup | [Install with Docker](docs/install-docker.md) · [Install on Kubernetes](docs/install-kubernetes.md) · [Configuration](docs/configuration.md) · [Sign-in: local, LDAP/AD, OIDC](docs/auth.md) · [Monitoring](docs/monitoring.md) · [AI operator: Hermes Agent](docs/ai-hermes.md) · [Access page](docs/access.md) · [Secrets and Vaultwarden](docs/secrets.md) · [RADIUS and PKI: EAP-TLS, MAB, iPSK](docs/radius-pki.md) |
-| Operations | [Operations: health, backup, logs, troubleshooting](docs/operations.md) · [Upgrading](docs/upgrading.md) |
+| Operations | [Sizing](docs/sizing.md) · [Operations: health, backup, logs, troubleshooting](docs/operations.md) · [Upgrading](docs/upgrading.md) |
 | Development | [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) |
 | Project | [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Security policy](SECURITY.md) · [License](LICENSE) |
 
