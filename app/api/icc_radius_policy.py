@@ -4,7 +4,7 @@
 Pure standard library, no I/O: decide(bundle, request) -> decision. The bundle is what ICC compiles from radius.yaml,
 radius-devices.yaml, endpoints.yaml, netgroups.yaml, the inventory and the certificate records (icc_radius.build_bundle).
 
-The model follows Cisco ISE:
+The model:
   policy sets      ordered; the first whose conditions hold takes the request. Each allows authentication methods
                    (EAP-TLS, MAB) and holds ordered authorization rules plus a default result.
   rules            conditions (all must hold) -> an authorization profile
