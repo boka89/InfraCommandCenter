@@ -857,13 +857,14 @@ async function boot() {
     document.title = inst.name ? `${inst.name} · InfraCommandCenter` : "InfraCommandCenter";
     const bs = $("#brand-sub"); if (bs) { bs.textContent = inst.name || ""; bs.title = inst.subtitle || inst.name || ""; }
     if (!(ICC().features || {}).hermes) document.body.classList.add("no-agent");
+    if (!(ICC().features || {}).pki) document.body.classList.add("no-pki");
   }
   catch (e) { $("#app").innerHTML = `<div class="card">Could not load the inventory: ${esc(e.message)}</div>`; return; }
   render();
   await Promise.allSettled([loadMetrics(), loadDocs()]);
   render();
   setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden
-    && !(current === "access" && document.activeElement?.closest?.("#app form"))) render(); }, 30000);
+    && !(["access", "policy", "item"].includes(current) && document.activeElement?.closest?.("#app form, #app .filters"))) render(); }, 30000);
   setInterval(async () => { await loadDocs(); }, 10 * 60000);
 }
 boot();

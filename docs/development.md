@@ -7,12 +7,14 @@ ICC has no build step: the web UI is vanilla JavaScript in `app/web/`, the API i
 | `app/api/icc_api.py` | API server (standard library + PyYAML, ldap3), all `ICC_*` settings |
 | `app/api/icc_docs.py` | Integrated docs (python-markdown + pymdown-extensions) |
 | `app/api/icc_ipam.py` | Networks (IPAM) and UniFi controller client |
+| `app/api/icc_pki.py` | PKI: step-ca client (provisioner tokens via the openssl CLI), certificate/CSR/CRL parsing |
 | `app/web/` | SPA (`portal.js`, `docs.js`, ...), `app.css`, login page, fonts, icons, vendored Mermaid |
 | `docker/` | `entrypoint.sh` and `render_nginx.py` (nginx config from the environment) |
 | `example/config/` | Example configuration repository (seed for a local repo) |
 | `charts/infra-command-center/` | Helm chart |
 | `deploy/compose/` | Docker Compose stack |
 | `scripts/hermes_access_sync.py` | Access sync for the agent host ([access.md](access.md)) |
+| `scripts/icc_pki_init.sh` | Creates the offline root, the intermediate and step-ca's `ca.json` ([radius-pki.md](radius-pki.md)) |
 | `tests/` | Smoke and unit tests, mock OIDC provider |
 | `.github/workflows/` | `ci.yml` (tests, image run test, Helm lint), `release.yml` (images and chart) |
 
@@ -59,6 +61,7 @@ python3 tests/smoke_test.py         # must end with "all checks passed"
 python3 tests/run_follow_test.py    # AI run following across restarts
 python3 tests/repo_sync_test.py     # background Git sync, local reads, remote down
 python3 tests/access_sync_test.py   # hermes_access_sync.py
+python3 tests/pki_test.py           # PKI against a fake step-ca (needs the openssl CLI)
 helm lint charts/infra-command-center
 helm template t charts/infra-command-center --set ingress.enabled=true --set ai.deploy.enabled=true \
   --set vaultwarden.enabled=true --set "auth.providers={local,ldap,oidc}" --set auth.oidc.existingSecret=o > /dev/null

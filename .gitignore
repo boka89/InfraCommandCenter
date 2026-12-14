@@ -4,3 +4,5 @@ __pycache__/
 dist/
 *.tgz
 .DS_Store
+deploy/compose/pki/
+icc-pki/

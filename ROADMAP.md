@@ -15,6 +15,11 @@ ICC is in **beta** (current release 0.5.2-beta). Priorities can change based on 
 - Optional Vaultwarden deployment
 
 ## Next
+- **RADIUS and PKI for EAP-TLS** ([radius-pki.md](docs/radius-pki.md)), in milestones:
+  - M1 (in development): certificate authority (step-ca, one pod), device certificates from a CSR or a generated key, revocation from the GUI, public CRL; Policy menu and RADIUS tab on inventory devices
+  - M2: FreeRADIUS, two pods, each with a sidecar that pulls clients, policies and the CRL from ICC's internal port and keeps working while ICC restarts; NAS clients and RADIUS policies (VLAN, filter) in `radius.yaml`
+  - M3: enrollment with SCEP (one-time codes per device) and ACME; auth log and agent health
+  - M4: user certificates, MAB fallback, auto-renewal, OCSP
 - First-run wizard: create the configuration repository from the example, connect Git, invite the AI
 - Roles: viewer / operator / admin (who may start AI runs, who may edit the Planner)
 - Inventory discovery as a built-in AI task (subnet scan → pull request against inventory.yaml)

@@ -21,6 +21,7 @@ import yaml
 
 import icc_docs
 import icc_ipam
+import icc_pki
 
 VERSION = os.environ.get("ICC_VERSION", "0.5.2-beta")
 E = os.environ.get
@@ -541,7 +542,8 @@ def inventory():
         "docs": {"url": DOCS_URL or (cfg.get("links") or {}).get("docs", ""), "sections": (cfg.get("docs") or {}).get("sections") or [],
                  "integrated": docs().enabled(), "path": docs().rel, "url_web": web_url(docs().rel, tree=True)},
         "grafana": GRAFANA_URL or (cfg.get("links") or {}).get("grafana", ""),
-        "features": {"metrics": bool(METRICS_URL), "hermes": bool(HERMES), "docsSearch": bool(DOCS_URL), "docs": docs().enabled(), "auth": PROVIDERS},
+        "features": {"metrics": bool(METRICS_URL), "hermes": bool(HERMES), "docsSearch": bool(DOCS_URL), "docs": docs().enabled(), "auth": PROVIDERS,
+                     "pki": icc_pki.enabled()},
         "repo": {"web": git_web(), "branch": BRANCH, "path": CPATH, "remote": bool(REPO),
                  "files": {n: {"path": rp(n), "url": web_url(rp(n))} for n in ("icc.yaml", "inventory.yaml", "structure.yaml", "planner.md", "changelog.md")},
                  "settings": rp("settings")},
@@ -911,6 +913,135 @@ def edit_access(sess, b):
                 _acc_cache.clear()
                 return access_view()
     raise RuntimeError("Git push failed twice, try again.")
+
+
+# ------------------------------------------------------------------ PKI (device certificates for RADIUS EAP-TLS, issued by step-ca)
+PKI_DIR = "pki/certs"   # one YAML file per certificate in the config repository (no private keys)
+
+
+def pki_records():
+    d = fp(PKI_DIR)
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except FileNotFoundError:
+        return out
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    for n in names:
+        if not n.endswith(".yaml"):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as fh:
+                r = yaml.safe_load(fh) or {}
+        except Exception as ex:
+            log("pki record", n, ex)
+            continue
+        if isinstance(r, dict) and icc_pki.SERIAL_RE.fullmatch(str(r.get("serial") or "")):
+            r["state"] = icc_pki.status_of(r, now)
+            out.append(r)
+    out.sort(key=lambda r: str(r.get("issuedAt") or ""), reverse=True)
+    return out
+
+
+def pki_view(sess, device=""):
+    recs = [r for r in pki_records() if not device or r.get("device") == device]
+    return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
+            "ca": icc_pki.ca_view(), "certDays": icc_pki.CERT_DAYS, "reasons": list(icc_pki.REASONS),
+            "certs": [{k: v for k, v in r.items() if k != "pem"} for r in recs], "dir": rp(PKI_DIR),
+            "publicUrls": {n: (PUBLIC_URL + "/pki/" + n) if PUBLIC_URL else "/pki/" + n for n in ("root.crt", "intermediate.crt", "intermediate.crl")}}
+
+
+def pki_record(serial):
+    if not icc_pki.SERIAL_RE.fullmatch(serial or ""):
+        raise ValueError("serial")
+    try:
+        with open(fp(f"{PKI_DIR}/{serial}.yaml"), encoding="utf-8") as fh:
+            r = yaml.safe_load(fh) or {}
+    except FileNotFoundError:
+        raise LookupError("No such certificate.")
+    r["state"] = icc_pki.status_of(r)
+    return r
+
+
+def _pki_guard(sess):
+    if not icc_pki.configured():
+        raise ValueError("The certificate authority is not configured (ICC_PKI_URL, provisioner key and kid).")
+    if not icc_pki.can_manage(sess["u"]):
+        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can issue or revoke certificates.")
+
+
+def _pki_commit(sess, rec, what):
+    path = rp(f"{PKI_DIR}/{rec['serial']}.yaml")
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            os.makedirs(os.path.dirname(os.path.join(REPO_DIR, path)), exist_ok=True)
+            with open(os.path.join(REPO_DIR, path), "w", encoding="utf-8") as fh:
+                fh.write("# Issued by the ICC certificate authority (Policy > Certificates). Public data only: no private keys.\n"
+                         + yaml.safe_dump(rec, sort_keys=False, allow_unicode=True, width=200))
+            changelog_add(sess, f"PKI: {what} (via ICC).")
+            if commit_push(sess, f"pki: {what} (by {sess['u']} via ICC)", [path, rp("changelog.md")]):
+                return
+    raise RuntimeError("Git push failed twice; the certificate exists in the CA but its record was not saved. Try again.")
+
+
+def pki_issue(sess, b):
+    """b: {device, mode: csr|keygen, csr, password, dns: [..], days}"""
+    _pki_guard(sess)
+    device = str(b.get("device") or "")
+    with git_lock:
+        repo_sync()
+        if not any(n.get("id") == device for n in inventory()["nodes"]):
+            raise ValueError("Pick a device from the inventory.")
+    days = max(1, min(int(b.get("days") or icc_pki.CERT_DAYS), 730))
+    mode = str(b.get("mode") or "")
+    if mode == "csr":
+        csr = str(b.get("csr") or "").strip()
+        ci = icc_pki.csr_info(csr)
+        cn = ci["cn"] or device
+        sans = icc_pki.device_sans(device, ci["sans"])
+        pem = icc_pki.sign(csr + "\n", cn, icc_pki.step_sans(sans), days)
+        p12 = None
+    elif mode == "keygen":
+        pw = str(b.get("password") or "")
+        if len(pw) < 8:
+            raise ValueError("Choose a PKCS#12 password of at least 8 characters.")
+        dns = [d.strip().lower() for d in (b.get("dns") or []) if str(d).strip()][:10]
+        if any(not re.fullmatch(r"[a-z0-9*]([a-z0-9.-]{0,251}[a-z0-9])?", d) for d in dns):
+            raise ValueError("DNS names: letters, digits, dots and hyphens.")
+        sans = icc_pki.device_sans(device, [f"dns:{d}" for d in dns])
+        pem, p12 = icc_pki.keygen(dns[0] if dns else device, sans, pw, days)
+    else:
+        raise ValueError("mode")
+    info = icc_pki.cert_info(pem)
+    rec = icc_pki.record(info, pem, device, mode, sess["u"])
+    _pki_commit(sess, rec, f"issued certificate {info['serial']} for {device} ({info['subject']}, until {info['notAfter'][:10]})")
+    log("pki issue", device, info["serial"], mode, "by", sess["u"])
+    out = {"cert": {k: v for k, v in rec.items() if k != "pem"}, "pem": pem}
+    if p12:
+        out["p12"] = base64.b64encode(p12).decode()
+    return out
+
+
+def pki_revoke(sess, b):
+    _pki_guard(sess)
+    if b.get("confirm") is not True:
+        raise ValueError("Confirm the revocation.")
+    reason = str(b.get("reason") or "unspecified")
+    if reason not in icc_pki.REASONS:
+        raise ValueError("reason")
+    with git_lock:
+        repo_sync()
+        rec = pki_record(str(b.get("serial") or "").lower())
+    if rec.get("status") == "revoked":
+        raise LookupError("Already revoked.")
+    icc_pki.revoke(rec["serial"], reason)
+    rec.pop("state", None)
+    rec.update(status="revoked", revokedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), revokedBy=sess["u"], reason=reason)
+    _pki_commit(sess, rec, f"revoked certificate {rec['serial']} of {rec.get('device')} ({reason})")
+    log("pki revoke", rec["serial"], reason, "by", sess["u"])
+    threading.Thread(target=icc_pki.refresh, kwargs={"force": True}, daemon=True).start()
+    return {k: v for k, v in rec.items() if k != "pem"}
 
 
 # ------------------------------------------------------------------ config files + history (read-only in the UI)
@@ -1826,6 +1957,15 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def send_raw(self, code, data, ctype, headers=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
     def redirect(self, url, cookie=None):
         return self.send(302, None, {"Location": url, **({"Set-Cookie": cookie} if cookie else {})})
 
@@ -1866,6 +2006,12 @@ class H(BaseHTTPRequestHandler):
                 with git_lock:
                     repo_sync()
                     return self.send(200, probes())
+            mp = re.fullmatch(r"/papi/pki/public/(root\.crt|intermediate\.crt|intermediate\.crl)", p)
+            if mp:  # nginx serves these as /pki/<name> without a session (CRL distribution point, issuer URL)
+                data, ctype = icc_pki.public_file(mp.group(1))
+                if not data:
+                    return self.send(404, {"error": "not available"})
+                return self.send_raw(200, data, ctype, {"Cache-Control": "public, max-age=300", "Content-Disposition": f'attachment; filename="{mp.group(1)}"'})
             if p == "/papi/auth/methods":
                 inst = {}
                 with git_lock:
@@ -1912,6 +2058,20 @@ class H(BaseHTTPRequestHandler):
             s = self.sess()
             if not s:
                 return self.send(401, {"error": "Sign in first."})
+            if p == "/papi/pki":
+                if not icc_pki.enabled():
+                    return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
+                with git_lock:
+                    repo_sync()
+                    return self.send(200, pki_view(s, (qs.get("device") or [""])[0]))
+            if p == "/papi/pki/cert":
+                with git_lock:
+                    repo_sync()
+                    try:
+                        r = pki_record(((qs.get("serial") or [""])[0]).lower())
+                    except (LookupError, ValueError):
+                        return self.send(404, {"error": "No such certificate."})
+                return self.send(200, dict(r, info=icc_pki.cert_info(r.get("pem") or "") if r.get("pem") else None))
             if p == "/papi/avatars":  # login -> picture version, for lists of people (Admin activity)
                 d = os.path.dirname(os.path.join(REPO_DIR, user_file("x", "users")))
                 out = {}
@@ -2218,6 +2378,17 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, edit_access(s, b))
                 except ValueError as ex:
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
+            if p in ("/papi/pki/issue", "/papi/pki/revoke"):
+                if not icc_pki.enabled():
+                    return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
+                try:
+                    return self.send(200, pki_issue(s, b) if p.endswith("issue") else pki_revoke(s, b))
+                except PermissionError as ex:
+                    return self.send(403, {"error": str(ex)})
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the values."})
+                except RuntimeError as ex:
+                    return self.send(502, {"error": str(ex)})
             if p == "/papi/ipam/apply":  # Git -> UniFi (selected drift items)
                 ids = [str(x) for x in (b.get("ids") or [])][:200]
                 if not ids or b.get("confirm") is not True:
@@ -2491,6 +2662,8 @@ def main():
     except Exception as ex:
         log("config repo init failed (will retry on request):", ex)
     log(f"ICC {VERSION} · auth: {','.join(PROVIDERS)} · agent: {HERMES or 'none'} · metrics: {METRICS_URL or 'none'}")
+    if icc_pki.enabled() and not icc_pki.configured():
+        log("WARNING: ICC_PKI_URL is set but the provisioner key or kid is missing: certificates cannot be issued or revoked")
     if "local" in PROVIDERS and not local_users():
         log("WARNING: local sign-in is enabled but there are no users (set ICC_ADMIN_USER + ICC_ADMIN_PASSWORD or mount ICC_USERS_FILE)")
     backfill_run_chats()
@@ -2498,6 +2671,8 @@ def main():
     if HERMES:
         threading.Thread(target=watch_inputs, daemon=True).start()
     threading.Thread(target=repo_watcher, daemon=True).start()
+    if icc_pki.enabled():
+        threading.Thread(target=icc_pki.watcher, daemon=True).start()
     ThreadingHTTPServer.request_queue_size = 128  # default 5: a page load fires ~40 requests (nginx auth subrequests); overflow = 1 s SYN retry
     srv = ThreadingHTTPServer((E("ICC_API_BIND", "127.0.0.1"), PORT), H)
     srv.daemon_threads = True
