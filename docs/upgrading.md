@@ -6,8 +6,8 @@ ICC is alpha: minor versions can change configuration or behaviour. Read the [ch
 
 | Artifact | Tags | Pin in production |
 |---|---|---|
-| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.6.0-beta` |
-| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.6.0-beta` |
+| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.6.1-beta` |
+| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.6.1-beta` |
 | Git tag | `vX.Y.Z-beta` (earlier `vX.Y.Z-alpha`) | for installs from a checkout or Argo CD `targetRevision` |
 
 The chart's `image.tag` defaults to its `appVersion`, so pinning the chart version pins the image. If you set `image.tag` explicitly, change it together with the chart version. Do not run `main`, `alpha` or `beta` in production: the version would change on every restart.
@@ -64,3 +64,4 @@ A rollback keeps the data volume (chat JSON files, `jobs.json`, `audit.jsonl`); 
 | 0.5.0 | New `access.yaml` / `access-status.yaml` in the config repository and `scripts/hermes_access_sync.py` for the agent host ([access.md](access.md)); optional |
 | 0.5.2 | Required for auto-approval with current Hermes Agent versions |
 | 0.6.0 | Optional PKI, RADIUS and endpoint onboarding (off unless `pki.enabled` / `radius.enabled`, [radius-pki.md](radius-pki.md)); new config files `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml`, `netgroups.yaml`, `cert-templates.yaml`, `pki/certs/`. Pages that edit configuration now have one Save button (bottom right) and ask before you leave unsaved changes |
+| 0.6.1 | NAS shared secrets can be typed on Policy › Network devices (kept on the data volume, not in Git); the NAS Secret keeps working. If you typed a real secret into the older "RADIUS secret" (key name) field, it is in `radius.yaml` and its Git history: type it again as the shared secret (that resets the key name) and consider changing it on the device |

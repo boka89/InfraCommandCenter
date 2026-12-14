@@ -169,7 +169,7 @@
                <input id="pki-days" inputmode="numeric" placeholder="Valid for ${d.certDays} days" value="${esc(f.days)}" style="max-width:180px"></div>
              <div class="faint acc-hint">The certificate gets the CSR's names plus <span class="mono">urn:icc:device:${esc(it.id)}</span>, which ties it to this device; a template adds validity and SANs.</div>`
           : `<div class="acc-add"><input id="pki-dns" placeholder="DNS names (optional), e.g. ${esc(it.id)}.corp.lan" value="${esc(f.dns)}">
-               <input id="pki-pw" type="password" autocomplete="new-password" placeholder="Password for the .p12 file (8+ characters)" value="${esc(f.pw)}"></div>
+               ${ICCSecret.input({ key: "p12pw", attrs: 'id="pki-pw"', value: f.pw, placeholder: "Password for the .p12 file (8+ characters)" })}</div>
              <div class="faint acc-hint">For devices that cannot make their own key (printers, cameras). The key is created here, packed into a password-protected .p12 file for download and not kept by ICC.</div>`}
         <div class="acc-add"><button class="primary sm" type="submit" ${P.busy ? "disabled" : ""}>${P.busy === "issue" ? "Issuing…" : "Issue certificate"}</button></div></form>`;
     return msgs() + `<div class="card"><div class="title"><h2>Certificates</h2><a href="#/certs">All certificates</a></div>${certTable(rows, false)}</div>
