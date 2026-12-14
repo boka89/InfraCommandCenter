@@ -112,7 +112,7 @@ ICC runs as **one replica**: the data volume is `ReadWriteOnce`, the Deployment 
 | Hermes Agent (`ai.deploy.resources`) | 100m, 512Mi / 2 CPU, 4Gi | `storage: 10Gi` |
 | Vaultwarden | none set | `storage: 2Gi` |
 
-The ICC volume holds the clone, chats and job history; 2 GiB is plenty for typical installs. Size VictoriaMetrics by the number of series you scrape and the retention. The Compose file sets no limits.
+The ICC volume holds the clone, chats and job history; 2 GiB is plenty for typical installs. Size VictoriaMetrics by the number of series you scrape and the retention, and the RADIUS pods by endpoints: see [Sizing](sizing.md). The Compose file sets no limits.
 
 ## Troubleshooting
 
