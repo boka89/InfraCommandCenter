@@ -1,7 +1,8 @@
 /* Policy page (#/policy): RADIUS and PKI. Certificate authority (root, intermediate, CRL) and every issued certificate;
    the RADIUS tab on inventory devices (window.ICCPki.itemTab) issues and revokes that device's certificates.
    Certificates are signed by step-ca; ICC keeps one record per certificate in the config repository (pki/certs/),
-   so every issue and revocation is a commit and a changelog line. RADIUS policies arrive in a later release.
+   so every issue and revocation is a commit and a changelog line. The RADIUS views (rules, NAS clients, logins) and
+   the device's RADIUS settings come from radius.js (window.ICCRadius).
    SPDX-License-Identifier: Apache-2.0 */
 (() => {
   const P = (S.pki = { data: null, err: "", loading: false, busy: "", arm: "", reason: "unspecified", note: "", q: "", st: "all",
@@ -86,17 +87,17 @@
   }
 
   PAGES.policy = (p) => {
-    const v = ["ca", "certs"].includes(p.v) ? p.v : "ca";
-    const tabs = `<div class="tabs">${[["ca", "Certificate authority"], ["certs", "Certificates"]].map(([t, l]) => `<a href="#/policy?v=${t}" class="${t === v ? "on" : ""}">${l}</a>`).join("")}</div>`;
+    const v = ["rules", "nas", "log", "ca", "certs"].includes(p.v) ? p.v : "rules";
+    const tabs = `<div class="tabs">${[["rules", "RADIUS rules"], ["nas", "NAS clients"], ["log", "Logins"], ["ca", "Certificate authority"], ["certs", "Certificates"]].map(([t, l]) => `<a href="#/policy?v=${t}" class="${t === v ? "on" : ""}">${l}</a>`).join("")}</div>`;
     if (!enabled()) return tabs + hero("Policy", "RADIUS policies and the certificate authority for EAP-TLS.", []) +
       `<div class="card"><div class="empty">The certificate authority is not enabled. Create it with <span class="mono">scripts/icc_pki_init.sh</span> and set <span class="mono">pki.enabled</span> in the Helm values (docs/radius-pki.md).</div></div>`;
     if (!P.data) { load(); return tabs + hero("Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
     const d = P.data, n = (s) => d.certs.filter((c) => c.state === s).length;
-    return tabs + hero("Policy", "Certificate authority for RADIUS EAP-TLS: every device certificate, its status and the revocation list.",
+    return tabs + hero("Policy", "RADIUS for EAP-TLS: who may log in and on which VLAN, the certificate authority, every device certificate and the revocation list.",
       [[n("active"), "active"], [d.certs.filter(soon).length, "expire in 30 days"], [n("revoked"), "revoked"]]) +
       (d.configured ? "" : '<div class="acc-err">The CA is reachable but ICC has no provisioner key: certificates cannot be issued or revoked (pki.provisionerSecret).</div>') +
       (d.canManage ? "" : '<div class="card pki-note">You can view certificates; issuing and revoking is limited to PKI administrators.</div>') +
-      msgs() + (v === "certs" ? certsView(d) : caView(d));
+      msgs() + (v === "certs" ? certsView(d) : v === "ca" ? caView(d) : window.ICCRadius.view(v));
   };
 
   /* RADIUS tab on an inventory device */
@@ -117,8 +118,7 @@
           <button class="primary sm" type="submit" ${P.busy ? "disabled" : ""}>${P.busy === "issue" ? "Issuing…" : "Issue certificate"}</button></div></form>`;
     return msgs() + `<div class="card"><div class="title"><h2>Certificates</h2><a href="#/policy?v=certs">All certificates</a></div>${certTable(rows, false)}</div>
       <div class="card" style="margin-top:14px"><div class="title"><h2>Issue a machine certificate</h2></div>${form}</div>
-      <div class="card" style="margin-top:14px"><div class="title"><h2>RADIUS</h2><span class="pill idle">next release</span></div>
-        <div class="empty">EAP-TLS policies (VLAN, access rules) for this device arrive with the RADIUS servers. Certificates issued now already identify the device.</div></div>`;
+      ${window.ICCRadius.itemCards(it)}`;
   }
 
   document.addEventListener("click", (e) => {

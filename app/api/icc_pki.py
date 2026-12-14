@@ -151,13 +151,14 @@ def _der_to_raw(sig):
     return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
-def token(audience_path, sub, sans=None):
-    """one-time JWK provisioner token, valid 5 minutes"""
+def token(audience_path, sub, sans=None, extra=None):
+    """one-time JWK provisioner token, valid 5 minutes. extra: custom claims (the x509 template reads .Token.icc_kind)"""
     now = int(time.time())
     hdr = {"alg": "ES256", "kid": kid(), "typ": "JWT"}
     claims = {"iss": PROVISIONER, "aud": URL + audience_path, "sub": sub, "iat": now, "nbf": now - 30, "exp": now + 300, "jti": secrets.token_hex(16)}
     if sans is not None:
         claims["sans"] = sans
+    claims.update(extra or {})
     signing_input = (_b64(json.dumps(hdr, separators=(",", ":")).encode()) + "." + _b64(json.dumps(claims, separators=(",", ":")).encode())).encode()
     sig = openssl("dgst", "-sha256", "-sign", KEY_FILE, data=signing_input)
     return signing_input.decode() + "." + _b64(_der_to_raw(sig))
@@ -184,8 +185,9 @@ def ca(method, path, body=None, raw=False, timeout=20):
         raise RuntimeError(f"CA not reachable: {getattr(ex, 'reason', ex)}")
 
 
-def sign(csr_pem, cn, sans, days):
-    r = ca("POST", "/1.0/sign", {"csr": csr_pem, "ott": token("/1.0/sign", cn, sans), "notAfter": f"{int(days) * 24}h"})
+def sign(csr_pem, cn, sans, days, kind="client"):
+    """kind: client (devices, EKU clientAuth) | server (the RADIUS servers, EKU serverAuth)"""
+    r = ca("POST", "/1.0/sign", {"csr": csr_pem, "ott": token("/1.0/sign", cn, sans, {"icc_kind": kind}), "notAfter": f"{int(days) * 24}h"})
     return r.get("crt") or (r.get("certChain") or [""])[0]
 
 

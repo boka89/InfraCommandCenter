@@ -19,7 +19,7 @@ COPY app/api /app/api
 COPY example/config /app/example/config
 COPY docker /app/docker
 RUN chmod 0755 /app/docker/entrypoint.sh \
- && python3 -m py_compile /app/api/icc_api.py /app/api/icc_docs.py /app/api/icc_ipam.py /app/api/icc_pki.py /app/docker/render_nginx.py \
+ && python3 -m py_compile /app/api/icc_api.py /app/api/icc_docs.py /app/api/icc_ipam.py /app/api/icc_pki.py /app/api/icc_radius.py /app/api/icc_radius_policy.py /app/api/icc_radius_agent.py /app/docker/render_nginx.py \
  && rm -rf /app/api/__pycache__ /app/docker/__pycache__
 
 ENV ICC_VERSION=${ICC_VERSION} \

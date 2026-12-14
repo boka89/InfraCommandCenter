@@ -169,6 +169,10 @@ http {{
         server_name _;
         location = /sd/probes.json {{ proxy_pass http://{api}/papi/sd/probes; }}
         location = /sd/pki/intermediate.crl {{ proxy_pass http://{api}/papi/pki/public/intermediate.crl; }}
+        location /sd/radius/ {{   # RADIUS agents: policy bundle, login events, server certificate (bearer token)
+            client_max_body_size 2m;
+            proxy_pass http://{api}/papi/sd/radius/;
+        }}
         location = /healthz {{ default_type text/plain; return 200 "ok\\n"; }}
         location / {{ return 404; }}
     }}

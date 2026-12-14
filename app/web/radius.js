@@ -1,0 +1,218 @@
+/* RADIUS views of the Policy page (rules, NAS clients, login log, RADIUS servers) and the RADIUS settings on an
+   inventory device. Data: /papi/radius (radius.yaml + radius-devices.yaml in the config repository, events and agent
+   health from the data volume). Every save is a commit; the RADIUS agents pick it up within one poll.
+   SPDX-License-Identifier: Apache-2.0 */
+(() => {
+  const R = (S.radius = { data: null, dev: {}, err: "", note: "", busy: "", loading: false, rules: null, edit: -1, nas: null, test: {}, testRes: null,
+    lq: "", ld: "all", devForm: {} });
+  const rerender = () => { if (current === "policy" || current === "item") render(); };
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const list = (s) => String(s || "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  const when = (iso) => (iso ? fmtDT(Date.parse(iso)) : "—");
+  const decPill = (d) => `<span class="pill ${d === "accept" ? "ok" : "bad"}">${d === "accept" ? "accepted" : "rejected"}</span>`;
+  const msgs = () => `${R.err ? `<div class="acc-err">${esc(R.err)}</div>` : ""}${R.note ? `<div class="card pki-note">${esc(R.note)}</div>` : ""}`;
+
+  async function load(device) {
+    if (R.loading) return; R.loading = true;
+    try {
+      if (device) R.dev[device] = await papi("GET", `/radius?device=${encodeURIComponent(device)}`);
+      else { R.data = await papi("GET", "/radius"); if (R.edit < 0) { R.rules = clone(R.data.policies); R.nas = clone(R.data.nasClients); } }
+      R.err = "";
+    } catch (e) { R.err = e.message; }
+    R.loading = false; rerender();
+  }
+  async function save(section, value, what) {
+    R.busy = section; R.err = ""; R.note = ""; rerender();
+    try { R.data = await papi("POST", "/radius/save", { section, value }); R.rules = clone(R.data.policies); R.nas = clone(R.data.nasClients); R.edit = -1; R.note = `${what} saved. The RADIUS servers apply it within a few seconds.`; }
+    catch (e) { R.err = e.message; }
+    R.busy = ""; rerender();
+  }
+  async function test() {
+    R.busy = "test"; rerender();
+    try { R.testRes = await papi("POST", "/radius/test", R.test); R.err = ""; } catch (e) { R.err = e.message; R.testRes = null; }
+    R.busy = ""; rerender();
+  }
+
+  /* ---------- servers (agents) ---------- */
+  function agentsCard(d) {
+    const rows = d.agents || [];
+    const body = rows.length ? `<table class="tbl acc-tbl"><thead><tr><th>Server</th><th>Status</th><th>Policy</th><th>CRL valid until</th><th>Server certificate</th><th>NAS clients</th><th>Logins</th></tr></thead><tbody>
+      ${rows.map((a) => `<tr><td class="mono">${esc(a.name)}</td>
+        <td>${a.online ? '<span class="pill ok">online</span>' : `<span class="pill bad">last seen ${esc(when(a.seenAt))}</span>`}${a.bundleError ? `<div class="sub acc-hint">${esc(a.bundleError)}</div>` : ""}</td>
+        <td>${a.current ? '<span class="pill ok">current</span>' : '<span class="pill warn">updating</span>'}</td>
+        <td>${esc(when(a.crlNextUpdate))}</td><td>${esc(when(a.serverCertNotAfter))}</td>
+        <td>${a.nasClients ?? "—"}${(a.missingSecrets || []).length ? ` <span class="pill warn" title="Secret keys missing in the NAS secret: ${esc(a.missingSecrets.join(", "))}">${a.missingSecrets.length} without secret</span>` : ""}</td>
+        <td class="faint">${a.accepts || 0} accepted · ${a.rejects || 0} rejected</td></tr>`).join("")}</tbody></table>`
+      : `<div class="empty">${d.enabled ? "No RADIUS server has reported yet." : "The RADIUS servers are not deployed (radius.enabled in the Helm values). You can prepare rules and NAS clients now."}</div>`;
+    return `<div class="card"><div class="title"><h2>RADIUS servers</h2><span class="faint">certificate name <span class="mono">${esc(d.serverName || "—")}</span></span></div>${body}</div>`;
+  }
+
+  /* ---------- rules ---------- */
+  const condText = (m) => {
+    const parts = [["types", "type"], ["sites", "site"], ["nas", "NAS"], ["ssids", "SSID"]].filter(([k]) => (m || {})[k] && m[k].length).map(([k, l]) => `${l} ${m[k].join(" / ")}`);
+    return parts.length ? parts.join(" and ") : "any device";
+  };
+  const actText = (p) => (p.action === "reject" ? "reject" : `accept${p.vlan ? `, VLAN ${p.vlan}` : ""}${p.filterId ? `, Filter-Id ${p.filterId}` : ""}${p.sessionTimeout ? `, session ${p.sessionTimeout}s` : ""}`);
+  function ruleForm(p, i, d) {
+    const chips = (key, opts) => `<div class="chips">${opts.map((o) => `<label class="pill"><input type="checkbox" data-rr-chk="${key}" value="${esc(o)}" ${((p.match || {})[key] || []).includes(o) ? "checked" : ""}> ${esc(o)}</label>`).join("") || '<span class="faint">none</span>'}</div>`;
+    return `<form class="pki-form rr-form" data-rr-form="${i}">
+      <div class="acc-add"><input data-rr="id" placeholder="rule-id" value="${esc(p.id || "")}" style="max-width:180px"><input data-rr="name" placeholder="Name" value="${esc(p.name || "")}">
+        <select data-rr="action"><option value="accept" ${p.action !== "reject" ? "selected" : ""}>Accept</option><option value="reject" ${p.action === "reject" ? "selected" : ""}>Reject</option></select>
+        <label class="pill"><input type="checkbox" data-rr="enabled" ${p.enabled !== false ? "checked" : ""}> enabled</label></div>
+      <h3>When (empty = any)</h3>
+      <div class="faint acc-hint">Device type</div>${chips("types", [...new Set([...(d.types || []), "endpoint"])])}
+      <div class="faint acc-hint">Site</div>${chips("sites", d.sites || [])}
+      <div class="faint acc-hint">NAS (switch / access point)</div>${chips("nas", (d.nasClients || []).map((n) => n.device))}
+      <div class="faint acc-hint">SSIDs, comma separated (Wi-Fi only)</div><div class="acc-add" style="margin-top:4px"><input data-rr="ssids" placeholder="SSIDs, comma separated (Wi-Fi only)" value="${esc(((p.match || {}).ssids || []).join(", "))}"></div>
+      ${p.action === "reject" ? "" : `<h3>Then</h3><div class="faint acc-hint">VLAN · Filter-Id (ACL name on the switch or AP) · session timeout in seconds; leave empty to skip</div><div class="acc-add" style="margin-top:4px"><input data-rr="vlan" inputmode="numeric" placeholder="VLAN (1-4094)" value="${esc(p.vlan || "")}" style="max-width:150px">
+        <input data-rr="filterId" placeholder="Filter-Id (ACL name, optional)" value="${esc(p.filterId || "")}"><input data-rr="sessionTimeout" inputmode="numeric" placeholder="Session timeout, s" value="${esc(p.sessionTimeout || "")}" style="max-width:170px"></div>`}
+      <div class="acc-add"><button class="primary sm" type="submit">Done</button><button class="ghost sm" type="button" data-rr-del="${i}">Delete rule</button></div></form>`;
+  }
+  function rulesView(d) {
+    const rules = R.rules || [], dirty = JSON.stringify(rules) !== JSON.stringify(d.policies);
+    const rows = rules.map((p, i) => R.edit === i ? `<li class="rr-item">${ruleForm(p, i, d)}</li>` : `<li class="rr-item${p.enabled === false ? " rr-off" : ""}">
+        <span class="rr-n">${i + 1}</span><div style="flex:1;min-width:0"><b>${esc(p.name || p.id)}</b> <span class="mono faint">${esc(p.id)}</span>${p.enabled === false ? ' <span class="pill idle">off</span>' : ""}
+        <div class="sub">If ${esc(condText(p.match))}: <b>${esc(actText(p))}</b></div></div>
+        ${d.canManage ? `<button class="ghost sm" data-rr-up="${i}" ${i ? "" : "disabled"} title="Move up">↑</button><button class="ghost sm" data-rr-down="${i}" ${i < rules.length - 1 ? "" : "disabled"} title="Move down">↓</button><button class="ghost sm" data-rr-edit="${i}">Edit</button>` : ""}</li>`).join("");
+    const df = d.defaults;
+    return `${agentsCard(d)}
+      <div class="card" style="margin-top:14px"><div class="title"><h2>Rules</h2><span class="faint">first match wins · in <span class="mono">${esc(d.file)}</span></span></div>
+        <p class="muted acc-note">Every login needs a valid, unrevoked certificate issued here. The device's RADIUS tab can pin a rule or a VLAN for that device.</p>
+        <ul class="list rr-list">${rows || '<li class="faint">No rules yet.</li>'}</ul>
+        ${d.canManage ? `<div class="acc-add"><button class="ghost sm" data-rr-add="1">Add rule</button><span class="sp"></span>
+          ${dirty ? `<button class="ghost sm" data-rr-reset="1">Discard changes</button>` : ""}<button class="primary sm" data-rr-save="1" ${dirty && R.edit < 0 && !R.busy ? "" : "disabled"}>${R.busy === "policies" ? "Saving…" : "Save rules"}</button></div>` : ""}</div>
+      <div class="acc-cols" style="margin-top:14px">
+        <div class="card"><div class="title"><h2>Defaults</h2></div>
+          <dl class="kv"><dt>No rule matches</dt><dd><select id="rr-unmatched" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.unmatched === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd>
+          <dt>CRL expired</dt><dd><select id="rr-stale" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.staleCrl === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd></dl>
+          <p class="muted acc-note">The CRL is valid for 7 days. If the CA and ICC are both down longer than that, "reject" stops all logins (safe), "accept" keeps them working but ignores new revocations.</p>
+          ${d.canManage ? `<button class="ghost sm" data-rr-defaults="1" ${R.busy ? "disabled" : ""}>Save defaults</button>` : ""}</div>
+        <div class="card"><div class="title"><h2>Which rule matches?</h2></div>
+          <form class="acc-add" data-rr-test="1"><input list="rr-devs" id="rr-t-dev" placeholder="Device id" value="${esc(R.test.device || "")}">
+            <datalist id="rr-devs">${Object.entries(d.devices || {}).map(([id, v]) => `<option value="${esc(id)}">${esc(v.name)}</option>`).join("")}</datalist>
+            <select id="rr-t-nas"><option value="">any NAS</option>${(d.nasClients || []).map((n) => `<option ${R.test.nas === n.device ? "selected" : ""}>${esc(n.device)}</option>`).join("")}</select>
+            <input id="rr-t-ssid" placeholder="SSID" value="${esc(R.test.ssid || "")}" style="max-width:140px"><button class="sm" type="submit">${R.busy === "test" ? "…" : "Test"}</button></form>
+          ${R.testRes ? `<div style="margin-top:10px">${decPill(R.testRes.decision)} ${esc(R.testRes.reason)}${Object.keys(R.testRes.reply || {}).length ? `<div class="mono sub">${esc(Object.entries(R.testRes.reply).map(([k, v]) => `${k} = ${v}`).join(", "))}</div>` : ""}</div>` : '<p class="muted acc-note">Uses the saved rules, for a valid certificate of that device.</p>'}</div></div>`;
+  }
+
+  /* ---------- NAS clients ---------- */
+  function nasView(d) {
+    const nas = R.nas || [];
+    const nodes = Object.entries(d.devices || {}).filter(([, v]) => v.kind === "node");
+    const seen = {}; (d.events || []).forEach((e) => { if (e.nas) seen[e.nas] = seen[e.nas] || e.at; });
+    return `<div class="card"><div class="title"><h2>NAS clients</h2><span class="faint">switches, access points and firewalls that send RADIUS requests</span></div>
+      <table class="tbl acc-tbl"><thead><tr><th>Device</th><th>Source IP / subnet</th><th>Secret name</th><th>Last request</th><th></th></tr></thead><tbody>
+      ${nas.map((n, i) => `<tr><td><a href="#/item?id=${encodeURIComponent(n.device)}&t=radius">${esc((d.devices[n.device] || {}).name || n.device)}</a></td>
+        <td>${d.canManage ? `<input class="rr-in" data-nas-ip="${i}" value="${esc(n.ip)}">` : esc(n.ip)}</td>
+        <td>${d.canManage ? `<input class="rr-in mono" data-nas-secret="${i}" value="${esc(n.secret)}">` : `<span class="mono">${esc(n.secret)}</span>`}</td>
+        <td class="faint">${esc(when(seen[n.device]))}</td><td class="num">${d.canManage ? `<button class="ghost sm" data-nas-del="${i}">Remove</button>` : ""}</td></tr>`).join("")
+        || '<tr><td colspan="5" class="faint">No NAS clients yet.</td></tr>'}</tbody></table>
+      ${d.canManage ? `<form class="acc-add" data-nas-add="1"><select id="nas-new"><option value="">Add an inventory device…</option>${nodes.filter(([id]) => !nas.some((n) => n.device === id)).map(([id, v]) => `<option value="${esc(id)}">${esc(v.name)} (${esc(v.type)})</option>`).join("")}</select>
+        <button class="ghost sm" type="submit">Add</button><span class="sp"></span><button class="primary sm" type="button" data-nas-save="1" ${R.busy ? "disabled" : ""}>${R.busy === "nasClients" ? "Saving…" : "Save NAS clients"}</button></form>` : ""}
+      <p class="muted acc-note">The shared secret itself is never stored in Git: put it in the RADIUS NAS secret under the secret name, e.g.
+        <span class="mono">kubectl create secret generic icc-radius-nas --from-literal=${esc((nas[0] || {}).secret || "sw01")}='…'</span> (Helm <span class="mono">radius.nasSecret</span>; Compose: a file <span class="mono">radius-nas/&lt;name&gt;</span>).
+        On the NAS, add both RADIUS servers with the same secret.</p></div>`;
+  }
+
+  /* ---------- login log ---------- */
+  const evTable = (rows, cols) => `<table class="tbl acc-tbl"><thead><tr><th>Time</th><th>Result</th>${cols.includes("device") ? "<th>Device</th>" : ""}<th>Reason</th><th>NAS · SSID</th><th>Client MAC</th><th>VLAN</th>${cols.includes("agent") ? "<th>Server</th>" : ""}</tr></thead><tbody>
+    ${rows.map((e) => `<tr><td class="faint">${esc(when(e.at))}</td><td>${decPill(e.decision)}</td>
+      ${cols.includes("device") ? `<td>${e.device ? `<a href="#/item?id=${encodeURIComponent(e.device)}&t=radius">${esc(e.device)}</a>` : `<span class="faint">${esc(e.cn || "unknown")}</span>`}</td>` : ""}
+      <td>${esc(e.reason || "")}</td><td class="faint">${esc([e.nas, e.ssid].filter(Boolean).join(" · "))}</td><td class="mono faint">${esc(e.mac || "")}</td><td>${esc(e.vlan || "")}</td>
+      ${cols.includes("agent") ? `<td class="mono faint">${esc(e.agent || "")}</td>` : ""}</tr>`).join("") || `<tr><td colspan="8" class="faint">No logins yet.</td></tr>`}</tbody></table>`;
+  function logView(d) {
+    const q = R.lq.toLowerCase();
+    const rows = (d.events || []).filter((e) => (R.ld === "all" || e.decision === R.ld) && (!q || [e.device, e.reason, e.nas, e.ssid, e.mac, e.cn, e.policy].join(" ").toLowerCase().includes(q)));
+    return `<div class="filters"><input type="search" id="rr-lq" placeholder="Device, reason, MAC…" value="${esc(R.lq)}">
+      <select id="rr-ld">${[["all", "All"], ["accept", "Accepted"], ["reject", "Rejected"]].map(([v, l]) => `<option value="${v}" ${R.ld === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="sp"></span><span class="faint">last ${(d.events || []).length} logins</span></div><div class="card">${evTable(rows, ["device", "agent"])}</div>`;
+  }
+
+  function view(v) {
+    if (!R.data) { load(); return `<div class="card"><div class="empty">${R.err ? esc(R.err) : "Loading…"}</div></div>`; }
+    return msgs() + (v === "nas" ? nasView(R.data) : v === "log" ? logView(R.data) : rulesView(R.data));
+  }
+
+  /* ---------- RADIUS tab on a device ---------- */
+  function itemCards(it) {
+    const d = R.dev[it.id];
+    if (!d) { load(it.id); return `<div class="card" style="margin-top:14px"><div class="empty">Loading RADIUS settings…</div></div>`; }
+    const s = R.devForm[it.id] || (R.devForm[it.id] = clone(d.device.settings));
+    const eff = R.test.device === it.id && R.testRes ? R.testRes : null;
+    if (!eff && R.busy !== "test" && R.test.device !== it.id) { R.test = { device: it.id }; setTimeout(test, 0); }
+    return `<div style="margin-top:14px">${msgs()}</div><div class="card"><div class="title"><h2>RADIUS settings</h2>${eff ? `${decPill(eff.decision)}` : ""}</div>
+        <form class="acc-add" data-rd-form="${esc(it.id)}">
+          <label class="pill"><input type="checkbox" id="rd-en" ${s.enabled ? "checked" : ""} ${d.canManage ? "" : "disabled"}> RADIUS logins allowed</label>
+          <select id="rd-pol" ${d.canManage ? "" : "disabled"}><option value="">Ordered rules (first match)</option>${d.policies.map((p) => `<option value="${esc(p.id)}" ${s.policy === p.id ? "selected" : ""}>Always: ${esc(p.name || p.id)}</option>`).join("")}</select>
+          <input id="rd-vlan" inputmode="numeric" placeholder="VLAN override" value="${esc(s.vlan || "")}" style="max-width:150px" ${d.canManage ? "" : "disabled"}>
+          ${d.canManage ? `<button class="primary sm" type="submit" ${R.busy ? "disabled" : ""}>${R.busy === "device" ? "Saving…" : "Save"}</button>` : ""}</form>
+        <p class="muted acc-note">${eff ? `Today: ${esc(eff.reason)}${Object.keys(eff.reply || {}).length ? ` (${esc(Object.entries(eff.reply).filter(([k]) => !k.startsWith("Tunnel-Type") && !k.startsWith("Tunnel-Medium")).map(([k, v]) => `${k.replace("Tunnel-Private-Group-Id", "VLAN")} ${v}`).join(", "))})` : ""}` : "Checking which rule applies…"} <a href="#/policy?v=rules">Rules</a></p></div>
+      ${d.nas ? `<div class="card" style="margin-top:14px"><div class="title"><h2>NAS client</h2><a href="#/policy?v=nas">NAS clients</a></div>
+        <dl class="kv"><dt>Source</dt><dd class="mono">${esc(d.nas.ip)}</dd><dt>Secret name</dt><dd class="mono">${esc(d.nas.secret)}</dd></dl>
+        <h3>Last requests through this device</h3>${evTable(d.nasEvents || [], ["device"])}</div>` : ""}
+      <div class="card" style="margin-top:14px"><div class="title"><h2>Last logins</h2><a href="#/policy?v=log">All logins</a></div>${evTable(d.events || [], [])}</div>`;
+  }
+  async function saveDevice(id) {
+    R.busy = "device"; R.err = ""; rerender();
+    try { R.dev[id] = await papi("POST", "/radius/device", { device: id, ...R.devForm[id] }); R.devForm[id] = clone(R.dev[id].device.settings); R.test = {}; R.testRes = null; R.note = "Saved. The RADIUS servers apply it within a few seconds."; }
+    catch (e) { R.err = e.message; }
+    R.busy = ""; rerender();
+  }
+
+  /* ---------- events ---------- */
+  const readForm = (f, i) => {
+    const p = R.rules[i], g = (k) => f.querySelector(`[data-rr="${k}"]`);
+    const m = {}; f.querySelectorAll("[data-rr-chk]").forEach((c) => { if (c.checked) (m[c.dataset.rrChk] = m[c.dataset.rrChk] || []).push(c.value); });
+    const ss = list(g("ssids").value); if (ss.length) m.ssids = ss;
+    const q = { id: g("id").value.trim().toLowerCase(), name: g("name").value.trim(), enabled: g("enabled").checked, match: m, action: g("action").value };
+    if (q.action === "accept") ["vlan", "sessionTimeout"].forEach((k) => { const el = g(k); const v = el ? +el.value : +(p[k] || 0); if (v) q[k] = v; });
+    if (q.action === "accept") { const el = g("filterId"); const v = el ? el.value.trim() : p.filterId; if (v) q.filterId = v; }
+    return q;
+  };
+  document.addEventListener("click", (e) => {
+    if (current !== "policy" && current !== "item") return;
+    const t = e.target.closest("[data-rr-add],[data-rr-edit],[data-rr-up],[data-rr-down],[data-rr-del],[data-rr-save],[data-rr-reset],[data-rr-defaults],[data-nas-del],[data-nas-save]");
+    if (!t) return;
+    e.preventDefault(); const ds = t.dataset; R.note = "";
+    if (ds.rrAdd) { R.rules.push({ id: `rule-${R.rules.length + 1}`, name: "", enabled: true, match: {}, action: "accept" }); R.edit = R.rules.length - 1; }
+    else if (ds.rrEdit) R.edit = +ds.rrEdit;
+    else if (ds.rrUp || ds.rrDown) { const i = +(ds.rrUp || ds.rrDown), j = ds.rrUp ? i - 1 : i + 1; [R.rules[i], R.rules[j]] = [R.rules[j], R.rules[i]]; }
+    else if (ds.rrDel) { R.rules.splice(+ds.rrDel, 1); R.edit = -1; }
+    else if (ds.rrSave) return save("policies", R.rules, "Rules");
+    else if (ds.rrReset) { R.rules = clone(R.data.policies); R.edit = -1; }
+    else if (ds.rrDefaults) return save("defaults", { unmatched: $("#rr-unmatched").value, staleCrl: $("#rr-stale").value }, "Defaults");
+    else if (ds.nasDel) R.nas.splice(+ds.nasDel, 1);
+    else if (ds.nasSave) return save("nasClients", R.nas, "NAS clients");
+    rerender();
+  });
+  document.addEventListener("submit", (e) => {
+    const rf = e.target.closest("[data-rr-form]");
+    if (rf) { e.preventDefault(); R.rules[+rf.dataset.rrForm] = readForm(rf, +rf.dataset.rrForm); R.edit = -1; return rerender(); }
+    if (e.target.closest("[data-rr-test]")) { e.preventDefault(); R.test = { device: $("#rr-t-dev").value.trim(), nas: $("#rr-t-nas").value, ssid: $("#rr-t-ssid").value.trim() }; return test(); }
+    if (e.target.closest("[data-nas-add]")) {
+      e.preventDefault(); const id = $("#nas-new").value; if (!id) return;
+      const ip = ((S.invAll.nodes || []).find((n) => n.id === id) || {}).ip || "";
+      R.nas.push({ device: id, ip, secret: id }); return rerender();
+    }
+    const df = e.target.closest("[data-rd-form]"); if (df) { e.preventDefault(); return saveDevice(df.dataset.rdForm); }
+  });
+  document.addEventListener("change", (e) => {
+    const t = e.target, id = (location.hash.match(/[?&]id=([^&]+)/) || [])[1];
+    if (t.id === "rr-ld") { R.ld = t.value; return rerender(); }
+    if (t.dataset.rr === "action") { const f = t.closest("[data-rr-form]"); R.rules[+f.dataset.rrForm] = readForm(f, +f.dataset.rrForm); return rerender(); }
+    if (id && ["rd-en", "rd-pol"].includes(t.id)) { const s = R.devForm[decodeURIComponent(id)]; if (s) { if (t.id === "rd-en") s.enabled = t.checked; else s.policy = t.value; rerender(); } }
+  });
+  document.addEventListener("input", (e) => {
+    const t = e.target, id = (location.hash.match(/[?&]id=([^&]+)/) || [])[1];
+    if (t.dataset.nasIp !== undefined) R.nas[+t.dataset.nasIp].ip = t.value.trim();
+    if (t.dataset.nasSecret !== undefined) R.nas[+t.dataset.nasSecret].secret = t.value.trim();
+    if (t.id === "rd-vlan" && id) { const s = R.devForm[decodeURIComponent(id)]; if (s) s.vlan = +t.value || 0; }
+    if (t.id === "rr-lq") { R.lq = t.value; render(true); const q = $("#rr-lq"); if (q && document.activeElement !== q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+  });
+  window.addEventListener("hashchange", () => {
+    R.err = ""; R.note = "";
+    if (/^#\/policy/.test(location.hash)) load();
+    if (/^#\/item/.test(location.hash)) { R.dev = {}; R.devForm = {}; R.test = {}; R.testRes = null; }
+  });
+  window.ICCRadius = { view, itemCards, load };
+})();

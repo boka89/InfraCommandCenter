@@ -175,6 +175,32 @@ pki:
     requests: {cpu: 10m, memory: 48Mi}
     limits: {cpu: 500m, memory: 256Mi}
 
+radius:
+  enabled: false            # FreeRADIUS (EAP-TLS) pods with an ICC agent sidecar each; needs pki.enabled
+  replicas: 2               # NAS devices list both servers; each pod keeps working on its cached policy if ICC is down
+  image: freeradius/freeradius-server:3.2.11
+  serverName: ""            # name in the RADIUS server certificate that clients pin; default radius.<publicUrl host>
+  serverCertDays: 90        # server certificate validity; the agent renews at 2/3
+  nasSecret: ""             # existing Secret, one key per NAS secret name used on Policy > NAS clients (values never in Git)
+  agentTokenSecret: ""      # existing Secret with key `token` (ICC <-> agents); empty = generated and kept across upgrades
+  pollSeconds: 15
+  service:
+    type: LoadBalancer      # one Service per pod, so each RADIUS server has its own fixed address
+    loadBalancerIPs: []     # e.g. [10.10.0.61, 10.10.0.62] (MetalLB / k3s ServiceLB); index = pod ordinal
+    externalTrafficPolicy: Local   # keep the NAS source IP: FreeRADIUS matches the shared secret on it
+    annotations: {}
+  persistence:
+    enabled: true           # last good policy bundle + server key survive pod restarts
+    size: 64Mi
+    storageClass: ""
+  resources:
+    radius:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {cpu: "1", memory: 256Mi}
+    agent:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {cpu: 500m, memory: 128Mi}
+
 # ---------------------------------------------------------------- Kubernetes plumbing
 persistence:
   size: 2Gi

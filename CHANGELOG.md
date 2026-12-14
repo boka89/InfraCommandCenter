@@ -13,6 +13,13 @@ All notable changes to ICC. The format follows [Keep a Changelog](https://keepac
   - Public, no sign-in: `/pki/root.crt`, `/pki/intermediate.crt`, `/pki/intermediate.crl` (cached on `/data/pki`, refreshed every 30 minutes and after each revocation); internal `/sd/pki/intermediate.crl` for RADIUS.
   - `ICC_PKI_*` settings ([configuration.md](docs/configuration.md)); `ICC_PKI_ADMINS` limits who may issue and revoke. The image now includes the `openssl` CLI.
   - Test: `tests/pki_test.py` (CI) against a fake step-ca.
+- **RADIUS for EAP-TLS (milestone 2, in development):** FreeRADIUS servers driven by ICC ([docs/radius-pki.md](docs/radius-pki.md#radius)).
+  - Helm: `radius.enabled` deploys `<release>-radius`, two pods (FreeRADIUS 3.2 + the ICC agent sidecar), one UDP Service per pod with a fixed address, a PodDisruptionBudget and a generated agent token. Compose: profile `radius`.
+  - The agent (`app/api/icc_radius_agent.py`) pulls a policy bundle from ICC's internal port (`/sd/radius/bundle`, ETag), keeps the last good copy, writes `clients.conf` (NAS secrets from a Secret, never from Git) and the CA chain, gets its own `serverAuth` certificate from ICC, decides every login locally and reports logins and health back. Revocations and rule changes apply without restarting FreeRADIUS.
+  - **Policy** menu: RADIUS rules (ordered, conditions on device type, site, NAS, SSID; accept with VLAN, Filter-Id, session timeout, or reject), defaults (no match, expired CRL), "which rule matches?" tester, RADIUS server health, NAS clients and the login log. The device's **RADIUS** tab gets its settings (logins allowed, pinned rule, VLAN override), the rule that applies today and its last logins.
+  - Wanted state in the config repository: `radius.yaml`, `radius-devices.yaml` (one commit + changelog line per save). `endpoints.yaml` (endpoints outside the inventory) is read for RADIUS and certificates.
+  - The CA template issues `serverAuth` certificates when ICC asks for a RADIUS server certificate (re-run `scripts/icc_pki_init.sh` or update the template in `ca.json`).
+  - Test: `tests/radius_test.py` (CI): policy unit tests, the API and bundle, the agent, and real EAP-TLS logins through FreeRADIUS with `eapol_test`.
 
 ## [0.5.2-beta] — 2026-12-12
 

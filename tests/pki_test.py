@@ -80,7 +80,8 @@ class FakeCA(http.server.BaseHTTPRequestHandler):
             claims = TOKENS[-1]["claims"]
             sans = ",".join(("URI:" if ":" in s else "DNS:") + s for s in claims["sans"])
             open(f"{self.d}/req.csr", "w").write(b["csr"])
-            open(f"{self.d}/ext", "w").write(f"subjectAltName={sans}\nextendedKeyUsage=clientAuth\n")
+            eku = "serverAuth" if claims.get("icc_kind") == "server" else "clientAuth"  # like the template from icc_pki_init.sh
+            open(f"{self.d}/ext", "w").write(f"subjectAltName={sans}\nextendedKeyUsage={eku}\n")
             pem = ossl("x509", "-req", "-in", "req.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-days", "30", "-set_serial", str(int.from_bytes(os.urandom(15), "big")),
                        "-extfile", "ext", "-subj", "/CN=" + claims["sub"], cwd=self.d).decode()
             serial = ossl("x509", "-noout", "-serial", data=pem.encode()).decode().split("=")[1].strip()

@@ -14,7 +14,7 @@ spec:
     metadata:
       labels: {{- include "icc.selector" . | nindent 8 }}
       annotations:
-        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "extraEnv" "publicUrl" "pki") | sha256sum }}
+        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "extraEnv" "publicUrl" "pki" "radius") | sha256sum }}
     spec:
       # Kubernetes would inject ICC_PORT=tcp://... etc. for a Service named "icc": keep the ICC_* namespace clean
       enableServiceLinks: false
@@ -118,6 +118,12 @@ spec:
             - {name: ICC_PKI_PROVISIONER_KEY_FILE, value: /etc/icc/pki-provisioner/provisioner.key}
             - {name: ICC_PKI_CERT_DAYS, value: {{ .Values.pki.certDays | quote }}}
             - {name: ICC_PKI_ADMINS, value: {{ join "," .Values.pki.admins | quote }}}
+            {{- end }}
+            {{- if .Values.radius.enabled }}
+            {{- if not .Values.pki.enabled }}{{ fail "radius.enabled needs pki.enabled (the RADIUS servers trust the ICC CA)" }}{{ end }}
+            - {name: ICC_RADIUS_AGENT_TOKEN, valueFrom: {secretKeyRef: {name: {{ include "icc.radiusTokenSecret" . }}, key: token}}}
+            - {name: ICC_RADIUS_SERVER_NAME, value: {{ include "icc.radiusServerName" . | quote }}}
+            - {name: ICC_RADIUS_SERVER_CERT_DAYS, value: {{ .Values.radius.serverCertDays | quote }}}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

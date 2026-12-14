@@ -75,6 +75,31 @@ See [radius-pki.md](radius-pki.md). Without `ICC_PKI_URL` the Policy menu and th
 | `ICC_PKI_ADMINS` | Comma-separated sign-in names allowed to issue and revoke. Empty (default): everyone who can sign in |
 | `ICC_PKI_CRL_REFRESH_S` | `1800` (default): how often ICC fetches the CRL and CA certificates from step-ca (also right after every revocation) |
 
+### RADIUS
+
+ICC side (the Helm chart sets these when `radius.enabled`):
+
+| Variable | Meaning |
+|---|---|
+| `ICC_RADIUS_AGENT_TOKEN`, `ICC_RADIUS_AGENT_TOKEN_FILE` | Shared token of ICC and the RADIUS agents (bundle, login events, server certificates). Without it the internal `/sd/radius/*` endpoints answer 503 |
+| `ICC_RADIUS_SERVER_NAME` | Name in the RADIUS servers' certificate (clients pin it), e.g. `radius.example.com` |
+| `ICC_RADIUS_SERVER_CERT_DAYS` | `90` (default): validity of the RADIUS server certificates; agents renew at 2/3 |
+| `ICC_RADIUS_FILE`, `ICC_RADIUS_DEVICES_FILE`, `ICC_ENDPOINTS_FILE` | Repo-relative paths if `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml` live elsewhere |
+
+Agent side (`python3 /app/api/icc_radius_agent.py`, the sidecar of each FreeRADIUS pod):
+
+| Variable | Meaning |
+|---|---|
+| `ICC_RADIUS_ICC_URL` | ICC's internal endpoint, e.g. `http://icc-sd:8081/sd/radius` |
+| `ICC_RADIUS_AGENT_TOKEN`, `ICC_RADIUS_AGENT_TOKEN_FILE` | The shared token |
+| `ICC_RADIUS_AGENT_NAME` | Name shown on Policy › RADIUS rules (default: hostname, the pod name) |
+| `ICC_RADIUS_STATE_DIR` | Last good bundle and the server key (default `/state`) |
+| `ICC_RADIUS_RUN_DIR` | Files for FreeRADIUS: `clients.conf`, `ca.pem`, `server.pem`, `server.key` (default `/icc`) |
+| `ICC_RADIUS_NAS_SECRETS_DIR` | One file per NAS secret name (default `/secrets/nas`) |
+| `ICC_RADIUS_LISTEN` | Decisions for FreeRADIUS (default `127.0.0.1:8099`; keep it on localhost) |
+| `ICC_RADIUS_METRICS_LISTEN` | `/metrics` and `/healthz` (default `0.0.0.0:9812`) |
+| `ICC_RADIUS_POLL_S`, `ICC_RADIUS_REPORT_S` | Bundle poll and event report intervals (default `15`) |
+
 ## The configuration repository
 
 ```

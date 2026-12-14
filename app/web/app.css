@@ -880,3 +880,15 @@ button.acc-confirm { background: #d93a3a; color: #fff; border: 1px solid #d93a3a
 .pki-form .seg { margin-bottom: 2px; }
 .pki-note { margin-bottom: 10px; font-size: 13px; }
 .acc-tbl select[data-pki-reason] { font: 400 12.5px/1.4 var(--font); color: var(--fg); background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 2px 6px; }
+/* Policy (RADIUS) */
+.rr-list { margin: 6px 0 0; }
+.rr-item { display: flex; align-items: center; gap: 8px; }
+.rr-item .rr-form { flex: 1 1 100%; min-width: 0; }
+.rr-form .acc-add input { min-width: 0; }
+.rr-off { opacity: .6; }
+.rr-n { width: 22px; height: 22px; border-radius: 50%; background: var(--surface2); border: 1px solid var(--border2); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); flex: none; }
+.rr-form h3 { margin-top: 14px; }
+.rr-form .chips { margin-top: 4px; }
+.rr-form .chips label, .acc-add label.pill { cursor: pointer; user-select: none; }
+input.rr-in { font: 400 13px/1.4 var(--font); color: var(--fg); background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 3px 8px; width: 100%; min-width: 120px; }
+#rr-unmatched, #rr-stale, #rr-t-nas, #rd-pol, #nas-new { font: 400 13px/1.4 var(--font); color: var(--fg); background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 4px 8px; }

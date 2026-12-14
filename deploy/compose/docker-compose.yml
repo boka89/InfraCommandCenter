@@ -3,6 +3,7 @@
 #   docker compose up -d   # then open http://<host>:8080/
 # Optional extras:  docker compose --profile vaultwarden up -d
 #                   docker compose --profile pki up -d   (certificate authority for RADIUS, see docs/radius-pki.md)
+#                   docker compose --profile pki --profile radius up -d   (+ one FreeRADIUS server for EAP-TLS)
 name: icc
 
 services:
@@ -72,8 +73,49 @@ services:
       - ./pki/intermediate_ca_key:/home/step/secrets/intermediate_ca_key:ro
       - ./pki/password:/home/step/secrets/password:ro
 
+  radius-agent:
+    # ICC RADIUS agent: pulls the policy bundle from ICC (:8081), keeps the last good copy, decides every login,
+    # gets the RADIUS server certificate from ICC. FreeRADIUS (below) shares its network namespace.
+    # NAS secrets: one file per secret name in ./radius-nas/ (the names you use on Policy > NAS clients).
+    # For a second server, run the same two services on another host with ICC_RADIUS_ICC_URL pointing here.
+    profiles: [radius]
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.5.2-beta}
+    restart: unless-stopped
+    entrypoint: [python3, /app/api/icc_radius_agent.py]
+    user: "10001:101"         # writes files group 101 (freerad) can read
+    environment:
+      ICC_RADIUS_ICC_URL: http://icc:8081/sd/radius
+      ICC_RADIUS_AGENT_TOKEN: ${ICC_RADIUS_AGENT_TOKEN:-}
+      ICC_RADIUS_AGENT_NAME: ${ICC_RADIUS_AGENT_NAME:-radius-1}
+      ICC_RADIUS_STATE_DIR: /data
+      ICC_RADIUS_RUN_DIR: /icc
+      ICC_RADIUS_NAS_SECRETS_DIR: /secrets/nas
+    ports: ["${ICC_RADIUS_PORT:-1812}:1812/udp", "${ICC_RADIUS_ACCT_PORT:-1813}:1813/udp"]
+    volumes:
+      - radius-state:/data
+      - radius-run:/icc
+      - ./radius-nas:/secrets/nas:ro
+
+  radius:
+    profiles: [radius]
+    image: freeradius/freeradius-server:3.2.11
+    restart: unless-stopped
+    network_mode: service:radius-agent
+    user: "101:101"
+    entrypoint: [sh, /etc/icc-raddb/run.sh]
+    environment:
+      ICC_RADIUS_RUN_DIR: /icc
+      ICC_RADIUS_RADDB: /etc/icc-raddb
+    volumes:
+      - radius-run:/icc:ro
+      - ../../charts/infra-command-center/files/radius:/etc/icc-raddb:ro
+
 volumes:
   ca-data: {}
+  radius-state: {}
+  radius-run:
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs, o: "uid=10001,gid=101,mode=0750"}
   icc-data: {}
   vm-data: {}
   vw-data: {}

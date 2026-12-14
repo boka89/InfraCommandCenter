@@ -49,3 +49,16 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "icc.pkiUrl" -}}
 {{- if .Values.pki.url -}}{{ .Values.pki.url | trimSuffix "/" }}{{- else -}}https://{{ include "icc.fullname" . }}-ca.{{ .Release.Namespace }}.svc.cluster.local:9000{{- end -}}
 {{- end }}
+
+{{/* RADIUS server name (in the server certificate clients pin) */}}
+{{- define "icc.radiusServerName" -}}
+{{- if .Values.radius.serverName -}}{{ .Values.radius.serverName | lower }}
+{{- else if .Values.publicUrl -}}radius.{{ (urlParse .Values.publicUrl).hostname }}
+{{- else -}}{{ fail "radius.serverName is required (or set publicUrl)" }}
+{{- end -}}
+{{- end -}}
+
+{{/* Secret holding the ICC <-> RADIUS agent token */}}
+{{- define "icc.radiusTokenSecret" -}}
+{{- .Values.radius.agentTokenSecret | default (printf "%s-radius-agent" (include "icc.fullname" .)) -}}
+{{- end -}}
