@@ -66,7 +66,7 @@
           ${anyGroup ? `<option value="group" ${A.form.kind === "group" ? "selected" : ""}>Allow a group</option><option value="user" ${A.form.kind === "user" ? "selected" : ""}>Allow a user (outside the groups)</option>` : ""}
           <option value="block" ${A.form.kind === "block" ? "selected" : ""}>Remove a user's access</option></select>
         <input id="acc-val" placeholder="${A.form.kind === "group" && anyGroup ? "CN=Group,OU=…,DC=… (or SSO group name)" : "Sign-in name, e.g. jdoe"}" value="${esc(A.form.val)}" maxlength="300">
-        <button class="primary sm" type="submit" ${A.busy ? "disabled" : ""}>${A.busy === "icc-add" ? "Saving…" : "Save"}</button></form></div>`;
+        <button class="primary sm" type="submit" ${A.busy ? "disabled" : ""}>${A.busy === "icc-add" ? "Applying…" : A.form.kind === "block" ? "Remove access" : "Add"}</button></form></div>`;
   }
 
   function agentCard(d) {

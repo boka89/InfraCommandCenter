@@ -33,7 +33,7 @@
   }
   /* the tree card. opts: {what, sel, canManage, busy, groups, members, file} — mutates state via data-g-* events
      the owning page wires: click data-g-add / data-g-addroot / data-g-del / data-g-sel, input data-g-name,
-     change data-g-parent, and its own Save button. */
+     change data-g-parent; the page's editor (ICCEdit, app.js) saves. */
   function tree(opts) {
     const gs = opts.groups || [], can = opts.canManage;
     const c = counts(gs, opts.members);
@@ -57,9 +57,8 @@
         <div class="grp-block${opts.sel === "" ? " grp-on" : ""}" data-g-sel=""><div class="grp-row"><span class="grp-caret"></span><b>All ${esc(opts.what)}</b><span class="sp"></span><span class="faint">${Object.keys(opts.members || {}).length}</span></div></div>
         ${rows(gs).map(item).join("") || '<div class="faint" style="padding:6px 10px">No groups yet.</div>'}
       </div>
-      ${can ? `<div class="acc-add" style="margin-top:10px"><button class="ghost sm" data-g-addroot="1" ${opts.busy ? "disabled" : ""}>Add a top-level group</button>
-        <span class="sp"></span><button class="primary sm" data-g-save="1" ${opts.busy ? "disabled" : ""}>${opts.busy === "groups" ? "Saving…" : "Save groups"}</button></div>
-      <p class="muted acc-note">Type the name, pick a parent to build any hierarchy, then save. Members keep their group when it is renamed; deleting it unassigns them.</p>` : ""}
+      ${can ? `<div class="acc-add" style="margin-top:10px"><button class="ghost sm" data-g-addroot="1" ${opts.busy ? "disabled" : ""}>Add a top-level group</button></div>
+      <p class="muted acc-note">Type the name, pick a parent to build any hierarchy, then Save (bottom right). Members keep their group when it is renamed; deleting it unassigns them.</p>` : ""}
       ${opts.hint ? `<p class="muted acc-note">${esc(opts.hint)}</p>` : ""}</div>`;
   }
   window.ICCG = { rows, counts, genId, tree };
