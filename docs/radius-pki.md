@@ -13,7 +13,7 @@ The Policy menu:
 | Submenu | File | What it holds |
 |---|---|---|
 | Endpoints | `endpoints.yaml` | BYOD phones, tablets and laptops (onboarding link, certificate) and devices known only by their MAC address (MAB, iPSK), in nestable **identity groups** (`groups:` in the same file) |
-| Network devices | `netgroups.yaml` | The inventory's switches, APs, firewalls and gateways (`type: network`) in **network device groups**, and their RADIUS secret names (NAS clients) |
+| Network devices | `netgroups.yaml` | The inventory's switches, APs, firewalls and gateways (`type: network`) in **network device groups**; which of them are NAS clients is in `radius.yaml` (no secrets) |
 | RADIUS policy / RADIUS Logs | `radius.yaml`, `radius-devices.yaml` | Policy sets, authorization rules and profiles, the RADIUS servers, and the live log |
 | Certificate authority | `cert-templates.yaml` | Root and intermediate, the CRL, and the signing templates (three predefined, plus your own) |
 | Certificates | `pki/certs/` | Every certificate; issuing from a CSR (with or without a device, with a template) sits on top of the page |
@@ -92,8 +92,8 @@ Uncomment the three `./pki/...` mounts of the `icc` service and the `ICC_PKI_*` 
 
 ![Policy menu, Certificates tab](img/policy-certs.png)
 
-- **Policy › Endpoints**: identity groups (a tree), endpoints added with an onboarding link (certificate) or with a MAC address only (MAB, iPSK), edit (name, owner, MAC, group, system).
-- **Policy › Network devices**: network device groups, name/role/address overrides, and the RADIUS secret name that makes a device a NAS client.
+- **Policy › Endpoints**: the endpoints, added with an onboarding link (certificate) or with a MAC address only (MAB, iPSK), filtered by identity group; **Edit** (name, owner, MAC, group, system, new link, remove). The **Endpoint groups** button opens the identity groups: a tree on the left, the selected group on the right (name, parent, subgroups, members, add or remove members).
+- **Policy › Network devices**: the network devices with their group and RADIUS shared secret (masked; the eye shows it); **Edit** sets name/role/address overrides, the group, whether the device is a NAS client, the address its requests come from and its shared secret. The **Network device groups** button opens the groups, laid out like the endpoint groups.
 - **Policy › RADIUS policy**: **Policy Sets** (conditions, allowed protocols, hits; open one for its Authentication and Authorization Policy), **Authorization Profiles** (the results) and **RADIUS servers** (health, server certificate renewal, the expired-CRL setting). A "which rule matches?" tester for EAP-TLS and MAB.
 - **Policy › RADIUS Logs**: the last logins with the result, the method, policy set › rule › profile, the reason, NAS, SSID, client MAC, VLAN and the RADIUS server that answered.
 - **Policy › Certificate authority**: root and intermediate (subject, validity, fingerprint), the CRL (published, next update, number revoked) and its public URLs.
@@ -140,6 +140,8 @@ One SSID, a different passphrase per group of devices (staff phones, IoT, guests
 
 The Access-Accept carries the PSK for each vendor: `Cisco-AVPair = "psk-mode=ascii"` and `"psk=<PSK>"` (Cisco WLC / Catalyst 9800), `Aruba-MPSK-Passphrase`, and `Tunnel-Password` (Meraki and others). A device whose MAC is unknown, or that matches no rule, is refused, so it cannot join with any passphrase.
 
+**NAS shared secrets** typed on Policy › Network devices are kept the same way: on `/data/radius-nas-secrets.json` (mode 0600), never in Git, sent to the agents in the bundle, masked on every page and shown to PKI administrators only on the eye (logged). A NAS client without one falls back to the key named in `radius.yaml` (`secret:`, default the device id) of the mounted NAS Secret below. **RADIUS servers** (Policy › RADIUS policy) lists by name every NAS device a server has no shared secret for, with a link to set it.
+
 PSKs are secrets: `radius.yaml` only says `psk: true`. The PSK itself is on ICC's data volume (`/data/radius-psk.json`, mode 0600) and reaches the RADIUS agents only in their token-protected policy bundle (which they cache with mode 0600). PKI administrators can show it on the profile. Back it up with the data volume.
 
 Policy, endpoint, device and revocation changes reach both RADIUS servers within one poll (15 s) without restarting them. NAS client and CA chain changes restart FreeRADIUS in that pod (about a second; the other pod keeps answering).
@@ -149,7 +151,7 @@ If ICC is down, the agents keep using their last bundle. If ICC **and** the CA s
 ### Kubernetes
 
 ```bash
-# one key per NAS secret name you will use on Policy > NAS clients
+# optional since 0.6.1 (type the shared secret on Policy > Network devices instead): one key per NAS device id
 kubectl -n icc create secret generic icc-radius-nas --from-literal=sw01-hq='<long random secret>' --from-literal=ap01-hq='<…>'
 ```
 
@@ -171,7 +173,7 @@ The chart adds a `<release>-radius` StatefulSet (2 pods, spread over nodes, PodD
 
 ```bash
 mkdir -p deploy/compose/radius-nas
-printf '%s' '<long random secret>' > deploy/compose/radius-nas/sw01-hq    # one file per NAS secret name
+printf '%s' '<long random secret>' > deploy/compose/radius-nas/sw01-hq    # optional: one file per NAS device id (or type it in ICC)
 # .env: ICC_RADIUS_AGENT_TOKEN=<openssl rand -hex 24>, ICC_RADIUS_SERVER_NAME=radius.example.com
 docker compose --profile pki --profile radius up -d
 ```
@@ -180,7 +182,7 @@ This runs one RADIUS server on the ICC host (UDP 1812/1813). For the second one,
 
 ### Switches, access points and clients
 
-- **NAS**: add both RADIUS servers (their two addresses, port 1812, the shared secret) to the switch, AP controller or firewall, and give the device a RADIUS secret name on **Policy › Network devices** (the address its requests come from is the device's IP, or an override). For dynamic VLANs, the switch port or SSID must allow the VLANs your profiles return. For MAB, enable MAC authentication on the port or SSID (Cisco: `mab`, `authentication order dot1x mab`); the NAS must send `Calling-Station-Id`.
+- **NAS**: add both RADIUS servers (their two addresses, port 1812, the shared secret) to the switch, AP controller or firewall, and on **Policy › Network devices** › Edit tick *NAS client* and type the same shared secret (the address its requests come from defaults to the device's IP). For dynamic VLANs, the switch port or SSID must allow the VLANs your profiles return. For MAB, enable MAC authentication on the port or SSID (Cisco: `mab`, `authentication order dot1x mab`); the NAS must send `Calling-Station-Id`.
 - **Clients**: trust the ICC root (`/pki/root.crt`) for the Wi-Fi / 802.1X profile and pin the server name (`radius.serverName`). Without the pin, a rogue access point with any certificate from a public CA could pose as your RADIUS server.
 - **Identity**: any outer identity works for EAP-TLS; the certificate identifies the device. For MAB, the MAC address is the identity.
 
@@ -259,9 +261,12 @@ The internal port (8081, cluster-only) also serves `/sd/pki/intermediate.crl` an
 | `POST /papi/pki/issue` | `{device, mode: "csr", csr}` or `{device, mode: "keygen", password, dns: [...]}`, optional `days` → record + PEM (+ base64 `p12`) |
 | `POST /papi/pki/revoke` | `{serial, reason, confirm: true}`; reasons: `unspecified`, `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` |
 
-| `GET /papi/radius[?device=<id>]` | Policy sets, profiles (PSKs only as `pskSet`), NAS clients, defaults, identity and network device groups, RADIUS servers, hits, the last logins; with `device`: that device's settings, the profiles to pin, its NAS entry and last logins |
+| `GET /papi/radius[?device=<id>]` | Policy sets, profiles (PSKs only as `pskSet`), NAS clients (only `secretSet`), defaults, identity and network device groups, RADIUS servers (with `missingNas`: the NAS devices a server has no shared secret for), hits, the last logins; with `device`: that device's settings, the profiles to pin, its NAS entry and last logins |
 | `POST /papi/radius/save` | `{section: "policySets" \| "profiles" \| "nasClients" \| "defaults", value}` (whole section, validated; a profile used by a rule or pinned on a device cannot be deleted; a profile's new PSK goes in `pskValue`) |
 | `POST /papi/radius/psk` | `{profile}` → its PSK (PKI administrators, logged) |
+| `GET /papi/netgroups` | Network devices, groups, overrides, NAS clients (`secretSet`, never the secret) |
+| `POST /papi/netgroups` | `{groups, assign, overrides, nas: [{device, ip, secret?, sharedSecret?}]}`: one commit; `sharedSecret` (6–128 printable characters) goes to the data volume |
+| `POST /papi/netgroups/secret` | `{device}` → its stored shared secret (PKI administrators, logged) |
 | `POST /papi/radius/device` | `{device, enabled, profile, vlan}` |
 | `POST /papi/radius/test` | `{method: "eap-tls", device, nas, ssid}` or `{method: "mab", mac, nas, ssid}` → the decision (PSKs masked) |
 | `GET /papi/endpoints` | Endpoints with link state and certificate summary, onboarding settings, whether SCEP is on |
