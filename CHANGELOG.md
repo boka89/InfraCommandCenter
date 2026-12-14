@@ -36,6 +36,12 @@ All notable changes to ICC. The format follows [Keep a Changelog](https://keepac
   - Fixed: Discard on the Endpoints group bar did nothing; the save bar of the group trees appears as soon as something changes; the CRL "Next update" row.
   - Tests: `tests/radius_test.py` covers policy sets, MAB (PAP, CHAP) and iPSK through FreeRADIUS with `radclient`; `tests/policy_groups_test.py` now runs in CI.
 
+### Changed
+- **One Save button per page, bottom right.** Every page that edits configuration (Endpoints, Network devices, RADIUS policy, Certificate authority, a device's RADIUS tab, an endpoint's details, the Docs editor, a Hermes folder's instructions) keeps its changes pending and has a single **Save** in a fixed bar in the bottom-right corner, with Discard next to it and Ctrl+S as a shortcut. One Save is one commit: `POST /papi/endpoints/save` (groups, assignments, endpoint edits and onboarding settings together) and `POST /papi/radius/save` with `sections` (policy sets, profiles and defaults together) are new; the per-section calls keep working.
+- **Unsaved changes are never lost silently:** leaving a page with pending changes (a menu link, a tab, the browser's back button) asks to save, leave without saving or stay; closing or reloading the browser tab asks too. The sub-views of RADIUS policy (Policy Sets, one set, Authorization Profiles, RADIUS servers) count as one page and keep the changes while you move between them.
+- **Small screens:** tab bars scroll instead of overflowing, wide tables scroll inside their card, the Policy group trees and two-column cards stack, forms take the full width on phones, and the sidebar no longer sticks to the top on phones. The Access page's add button says what it does (Add / Remove access) instead of Save.
+- Fixed: Network devices crashed when you came back to it from another page.
+
 ## [0.5.2-beta] — 2026-12-12
 
 ### Changed

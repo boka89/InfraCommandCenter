@@ -67,10 +67,10 @@
     const e = D.edit;
     return `<div class="card deditor"><div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
         <div><b>${e.isNew ? "New page" : "Edit"}</b> ${e.isNew ? `<input id="dpath" value="${esc(e.path)}" placeholder="section/page-name.md" style="min-width:300px">` : `<span class="mono faint">${esc(e.path)}</span>`}</div>
-        <div class="row" style="gap:6px"><button class="ghost sm" data-dact="cancel">Cancel</button><button class="primary sm" data-dact="save" ${e.busy ? "disabled" : ""}>${e.busy ? "Saving…" : "Save & commit"}</button></div></div>
+        <div class="row" style="gap:6px"><button class="ghost sm" data-dact="cancel">Close the editor</button></div></div>
       ${e.error ? `<div class="dnote bad">${esc(e.error)}</div>` : ""}
       <textarea id="dtext" spellcheck="false">${esc(e.text)}</textarea>
-      <div class="faint" style="font-size:12px">Markdown with admonitions (<code>!!! note</code>), tabs (<code>=== "Tab"</code>), tables, task lists, <code>\`\`\`mermaid</code> diagrams and <code>:material-server:</code> icons. Saving commits to <code>${esc(D.web ? "Git" : "the config repo")}</code> as you.</div></div>`;
+      <div class="faint" style="font-size:12px">Markdown with admonitions (<code>!!! note</code>), tabs (<code>=== "Tab"</code>), tables, task lists, <code>\`\`\`mermaid</code> diagrams and <code>:material-server:</code> icons. Save (bottom right, or Ctrl+S) commits to <code>${esc(D.web ? "Git" : "the config repo")}</code> as you.</div></div>`;
   }
 
   function pageView(p, a) {
@@ -123,9 +123,6 @@
 
   /* ---------- events ---------- */
   document.addEventListener("input", (e) => { if (e.target.id === "q" && current === "docs") { search(e.target.value); } if (e.target.id === "dtext" && D.edit) D.edit.text = e.target.value; if (e.target.id === "dpath" && D.edit) D.edit.path = e.target.value; });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "s" && (e.ctrlKey || e.metaKey) && D.edit) { e.preventDefault(); save(); }
-  });
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-dact]"); if (!b) return;
     e.preventDefault(); e.stopPropagation();
@@ -137,10 +134,9 @@
       if (!r.ok) return alert(j.error || r.status);
       D.edit = { isNew: false, path: j.path, text: j.text, orig: j.text, sha: j.sha }; rerender(); const t = $("#dtext"); if (t) t.focus(); return;
     }
-    if (act === "save") return save();
   });
   async function save() {
-    const e = D.edit; if (!e || e.busy) return;
+    const e = D.edit; if (!e || e.busy) return e ? e.error : "";
     if (e.isNew && !/\.md$/.test(e.path)) e.path = e.path.replace(/\/?$/, "") + ".md";
     e.busy = true; e.error = null; rerender();
     try {
@@ -151,7 +147,12 @@
       location.hash = docHref(j.path);
     } catch (err) { e.busy = false; e.error = String(err.message || err); }
     rerender();
+    return e.error || "";
   }
+  /* the editor's one Save sits in the bottom-right corner (app.js), which also asks before leaving unsaved text */
+  ICCEdit.register({ on: (name) => name === "docs" && !!D.edit, editable: () => !!D.edit,
+    dirty: () => !!(D.edit && (D.edit.text !== D.edit.orig || (D.edit.isNew && D.edit.path.trim()))), save, busy: () => !!(D.edit && D.edit.busy),
+    discard: () => { D.edit = null; } });
   window.addEventListener("hashchange", () => { if (route().name === "docs") setTimeout(afterRender, 0); });
   window.ICCDocs = { afterRender, reload: () => { D.cache = {}; D.nav = null; } };
   // first load straight onto a docs URL

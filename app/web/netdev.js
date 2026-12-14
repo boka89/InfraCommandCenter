@@ -10,24 +10,22 @@
   const rerender = () => { if (POLICY_ROUTES.includes(current)) render(); };
   const msgs = () => `${N.err ? `<div class="acc-err">${esc(N.err)}</div>` : ""}${N.note ? `<div class="card pki-note">${esc(N.note)}</div>` : ""}`;
 
+  const fresh = () => { N.g = { groups: clone(N.data.groups || []), assign: {}, ov: clone(N.data.overrides || {}), nas: clone(N.data.nas || []) }; for (const d of N.data.devices) N.g.assign[d.id] = N.data.assign[d.id] || ""; };
   async function load() {
     if (N.loading) return; N.loading = true;
     try {
-      N.data = await papi("GET", "/netgroups"); N.err = "";
-      N.g = { groups: clone(N.data.groups || []), assign: {}, ov: clone(N.data.overrides || {}), nas: clone(N.data.nas || []) };
-      for (const d of N.data.devices) N.g.assign[d.id] = N.data.assign[d.id] || "";
+      N.data = await papi("GET", "/netgroups"); N.err = ""; fresh();
     } catch (e) { N.err = e.message; }
     N.loading = false; rerender();
   }
   async function save() {
-    N.busy = "groups"; N.err = ""; N.note = ""; rerender();
+    N.busy = "save"; N.err = ""; N.note = ""; rerender();
     try {
       N.data = await papi("POST", "/netgroups", { groups: N.g.groups, assign: N.g.assign, overrides: N.g.ov, nas: N.g.nas });
-      N.g = { groups: clone(N.data.groups || []), assign: {}, ov: clone(N.data.overrides || {}), nas: clone(N.data.nas || []) };
-      for (const d of N.data.devices) N.g.assign[d.id] = N.data.assign[d.id] || "";
-      N.note = "Saved.";
+      fresh(); N.note = "Saved.";
     } catch (e) { N.err = e.message; }
     N.busy = ""; rerender();
+    return N.err;
   }
   const dirty = () => N.g && N.data && (JSON.stringify(N.g.groups) !== JSON.stringify(N.data.groups || [])
     || JSON.stringify(N.g.assign) !== JSON.stringify(Object.fromEntries(N.data.devices.map((d) => [d.id, N.data.assign[d.id] || ""])))
@@ -74,13 +72,12 @@
   window.netdevPage = () => {
     if (!N.data) { load(); return hero("Network devices", "", []) + `<div class="card"><div class="empty">${N.err ? esc(N.err) : "Loading…"}</div></div>`; }
     const d = N.data;
+    if (!N.g) fresh(); // back on the page: the last loaded data until the reload lands
     const treeCard = ICCG.tree({ title: "Network Device Groups", hint: "RADIUS policy sets and rules match on the group of the NAS a request comes through (DEVICE · Network Device Group), parents included.", what: "network devices", sel: N.sel, canManage: d.canManage, busy: N.busy, groups: N.g ? N.g.groups : [],
       members: N.g ? N.g.assign : Object.fromEntries(d.devices.map((x) => [x.id, d.assign[x.id] || ""])), file: d.file });
     return hero("Network devices", "Switches, access points, firewalls and gateways from the inventory, grouped any way you like — and every NAS client of the RADIUS servers.",
       [[d.devices.length, "devices"], [d.groups.length, "groups"], [Object.values(d.assign).filter(Boolean).length, "in a group"], [(d.nas || []).length, "NAS clients"]]) +
-      msgs() + `<div class="ep-grid">${treeCard}<div>${table(d)}</div></div>` +
-      (dirty() ? `<div class="grp-savebar"><span>Unsaved changes</span><button class="ghost sm" data-g-discard="1" ${N.busy ? "disabled" : ""}>Discard</button>
-        <button class="primary sm" data-g-save="1" ${N.busy ? "disabled" : ""}>${N.busy === "groups" ? "Saving…" : "Save changes"}</button></div>` : "");
+      msgs() + `<div class="ep-grid">${treeCard}<div>${table(d)}</div></div>`;
   };
 
   /* group tree + device editor events (shared component, groups.js) */
@@ -90,7 +87,7 @@
     if (current !== "netdev") return;
     const sel = e.target.closest("[data-g-sel]");
     if (sel && !e.target.closest("input,select,button")) { N.sel = sel.dataset.gSel; return rerender(); }
-    const t = e.target.closest("[data-g-add],[data-g-addroot],[data-g-del],[data-g-save],[data-g-discard],[data-nd-nasdel]"); if (!t) return;
+    const t = e.target.closest("[data-g-add],[data-g-addroot],[data-g-del],[data-nd-nasdel]"); if (!t) return;
     e.preventDefault();
     if (t.dataset.gAdd !== undefined) { N.g.groups.push({ id: ICCG.genId(N.g.groups), name: "", parent: t.dataset.gAdd || "" }); return rerender(); }
     if (t.dataset.gAddroot !== undefined) { N.g.groups.push({ id: ICCG.genId(N.g.groups), name: "", parent: "" }); return rerender(); }
@@ -101,8 +98,6 @@
       if (N.sel === id) N.sel = parent;
       return rerender();
     }
-    if (t.dataset.gSave !== undefined) return save();
-    if (t.dataset.gDiscard !== undefined) return load();
     if (t.dataset.ndNasdel !== undefined) {
       N.g.nas = N.g.nas.filter((n) => n.device !== t.dataset.ndNasdel);
       return rerender();
@@ -140,5 +135,8 @@
     if (e.target.dataset.gName !== undefined || e.target.dataset.ndOv !== undefined || e.target.dataset.ndSecret !== undefined) return rerender();
   });
   window.addEventListener("hashchange", () => { N.err = ""; N.note = ""; N.g = null; N.sel = ""; if (/^#\/netdev/.test(location.hash)) load(); });
+  /* the page's one Save, bottom right (app.js): groups, overrides and NAS clients in one commit */
+  ICCEdit.register({ on: (name) => name === "netdev", editable: () => !!(N.data && N.data.canManage), dirty: () => !!dirty(), save, busy: () => N.busy === "save",
+    discard: () => { if (N.data) fresh(); N.err = ""; } });
   window.ICCNetdev = { load };
 })();

@@ -126,6 +126,41 @@ def main():
         st, r = call("POST", "/papi/endpoints/groups", {"groups": [{"id": "phones", "name": "Phones", "parent": ""}],
                                                         "assign": {eid: ""}})
         P.check("unassigning persists", st == 200 and all(e["id"] != eid or not e.get("group") for e in r["endpoints"]), (st,))
+
+        # ---- the Endpoints page's one Save: groups, assignment, an endpoint edit and onboarding settings = one commit
+        git = lambda *a: subprocess.run(["git", "-C", os.path.join(data, "repo"), *a], capture_output=True, text=True).stdout.strip()  # noqa: E731
+        n0 = int(git("rev-list", "--count", "HEAD"))
+        st, r = call("POST", "/papi/endpoints/save", {"groups": [{"id": "phones", "name": "Phones", "parent": ""}, {"id": "lab", "name": "Lab", "parent": "phones"}],
+                                                      "assign": {eid: "lab"}, "edits": {eid: {"owner": "Anna B.", "mac": "3c:22:fb:00:00:01"}},
+                                                      "settings": {"ssid": "Corp", "linkDays": 3, "certDays": 365}})
+        ep = next((e for e in (r.get("endpoints") or []) if e["id"] == eid), {}) if st == 200 else {}
+        P.check("endpoints save: everything applied", st == 200 and ep.get("group") == "lab" and ep.get("owner") == "Anna B." and r["settings"]["ssid"] == "Corp", (st, r))
+        P.check("endpoints save: one commit", int(git("rev-list", "--count", "HEAD")) == n0 + 1
+                and set(git("show", "--name-only", "--format=", "HEAD").split()) >= {"endpoints.yaml", "radius.yaml"}, git("log", "-3", "--stat"))
+        st, e = call("POST", "/papi/endpoints/save", {"assign": {eid: "ghost"}})
+        P.check("endpoints save: unknown group -> 400", st == 400, (st, e))
+        st, e = call("POST", "/papi/endpoints/save", {"edits": {eid: {"name": ""}}})
+        P.check("endpoints save: empty name -> 400, nothing committed", st == 400 and int(git("rev-list", "--count", "HEAD")) == n0 + 1, (st, e))
+        st, r = call("POST", "/papi/endpoints/save", {})
+        P.check("endpoints save: nothing to do -> no commit", st == 200 and int(git("rev-list", "--count", "HEAD")) == n0 + 1, (st,))
+
+        # ---- the RADIUS policy page's one Save: profiles + policy sets + defaults = one commit
+        st, v = call("GET", "/papi/radius")
+        sets = v["policySets"]
+        prof = {"id": "staff", "name": "Staff", "action": "accept", "vlan": 20}
+        sets[-1] = dict(sets[-1], default="staff")  # uses the profile saved in the same request
+        n0 = int(git("rev-list", "--count", "HEAD"))
+        st, r = call("POST", "/papi/radius/save", {"sections": {"profiles": [prof], "policySets": sets, "defaults": {"staleCrl": "accept"}}})
+        P.check("radius sections: saved together", st == 200 and any(p["id"] == "staff" for p in r["profiles"]) and r["policySets"][-1]["default"] == "staff"
+                and r["defaults"]["staleCrl"] == "accept", (st, r if st != 200 else ""))
+        P.check("radius sections: one commit", int(git("rev-list", "--count", "HEAD")) == n0 + 1, git("log", "-3", "--oneline"))
+        st, e = call("POST", "/papi/radius/save", {"sections": {"profiles": []}})
+        P.check("radius sections: removing a profile in use -> 400", st == 400 and "still" in e.get("error", ""), (st, e))
+        sets[-1] = dict(sets[-1], default="deny")
+        st, r = call("POST", "/papi/radius/save", {"sections": {"profiles": [], "policySets": sets}})
+        P.check("radius sections: profile removed with the rule that used it", st == 200 and not any(p["id"] == "staff" for p in r["profiles"]), (st, r if st != 200 else ""))
+        st, e = call("POST", "/papi/radius/save", {"sections": {"bogus": 1}})
+        P.check("radius sections: unknown section -> 400", st == 400, (st, e))
     finally:
         api.terminate(); api.wait(10); srv.shutdown()
     print("all checks passed" if not P.FAILS else f"{len(P.FAILS)} check(s) FAILED: {', '.join(P.FAILS)}")

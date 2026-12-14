@@ -827,6 +827,7 @@ function render(keepFocus = false) {
   const ver = $("#icc-ver"); if (ver && ICC().version) ver.textContent = `InfraCommandCenter v${ICC().version}`;
   $("#updated").textContent = S.updated ? `Updated ${fmtTime(S.updated)}${S.m.failed ? ` · ${S.m.failed} queries failed` : ""}` : "";
   if (r.name === "docs" && window.ICCDocs) window.ICCDocs.afterRender();
+  paintSaveBar();
 }
 document.addEventListener("click", (e) => {
   if (e.target.closest("select, input")) return; // form controls are handled by change/input
@@ -853,7 +854,91 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawer();
   if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { const q = $("#q"); if (q) { e.preventDefault(); q.focus(); } }
 });
-window.addEventListener("hashchange", () => { closeDrawer(); render(); window.scrollTo(0, 0); });
+/* ---------------- one Save button per page + the unsaved-changes guard ----------------
+ * Every page that edits configuration registers an editor here. The editor keeps its pending changes in memory and
+ * commits all of them with one Save (one Git commit); the page itself has no Save button of its own. The Save button
+ * sits in a fixed bar in the bottom-right corner (#savebar). Leaving the page with pending changes (a link, the
+ * browser's back button, a tab of the same menu, closing the tab) asks first.
+ *   ICCEdit.register({ on(name, hash), editable(), dirty(), save() -> Promise<error text or "">, discard(),
+ *                      busy(), keeps(name, hash)?, label? })
+ * on: the editor belongs to this page; keeps: moving to that page keeps the pending changes (no question). */
+const EDITORS = [];
+const routeOf = (hash) => { const p = String(hash || "").replace(/^#\/?/, "").split("?")[0]; return PAGES[p] ? p : "overview"; };
+const edFor = (name = current, hash = location.hash) => EDITORS.find((e) => e.on(name, hash));
+const SB = { msg: "", err: "", t: 0 };
+window.ICCEdit = {
+  register(ed) { EDITORS.push(ed); },
+  paint() { paintSaveBar(); },
+  dirty: () => EDITORS.some((e) => e.dirty()),
+};
+function paintSaveBar() {
+  let el = $("#savebar");
+  const ed = edFor(), show = !!(ed && ed.editable());
+  document.body.classList.toggle("has-savebar", show);
+  if (!show) { if (el) el.remove(); return; }
+  if (!el) { // built once and then only updated: a re-render while the Save button is pressed must not swap it away
+    el = document.createElement("div"); el.id = "savebar"; el.className = "savebar"; el.setAttribute("role", "region"); el.setAttribute("aria-label", "Save changes");
+    el.innerHTML = `<span class="sb-state" aria-live="polite"><i class="sb-dot"></i><span></span></span>
+      <button class="ghost sm" data-sb-discard="1" title="Throw the changes on this page away">Discard</button>
+      <button class="primary" data-sb-save="1" title="Save every change on this page in one commit (Ctrl+S)">Save</button>`;
+    document.body.appendChild(el);
+  }
+  const dirty = ed.dirty(), busy = ed.busy();
+  if (dirty && SB.msg) SB.msg = "";
+  const state = busy ? "Saving…" : SB.err ? `Not saved: ${SB.err}` : dirty ? (ed.label ? ed.label() : "Unsaved changes") : SB.msg || "No unsaved changes";
+  el.classList.toggle("dirty", dirty); el.classList.toggle("err", !!SB.err && !busy); el.classList.toggle("msg", !!SB.msg || busy);
+  const st = el.querySelector(".sb-state"); st.title = state; st.lastElementChild.textContent = state;
+  el.querySelector(".sb-dot").hidden = !dirty || busy;
+  el.querySelector("[data-sb-discard]").hidden = !dirty || busy;
+  const sv = el.querySelector("[data-sb-save]"); sv.disabled = !dirty || busy; sv.textContent = busy ? "Saving…" : "Save";
+}
+async function saveActive(ed = edFor()) {
+  if (!ed || !ed.dirty() || ed.busy()) return !ed || !ed.dirty();
+  SB.err = ""; SB.msg = ""; paintSaveBar();
+  const err = await ed.save();
+  if (err) SB.err = err; else { SB.msg = "Saved"; clearTimeout(SB.t); SB.t = setTimeout(() => { SB.msg = ""; paintSaveBar(); }, 4000); }
+  paintSaveBar();
+  return !err && !ed.dirty();
+}
+/* the leave dialog: resolves "save" | "discard" | "stay" */
+function askLeave(ed) {
+  return new Promise((done) => {
+    $("#leave-dlg")?.remove();
+    const d = document.createElement("div"); d.id = "leave-dlg"; d.className = "modal-back";
+    d.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="leave-h" aria-describedby="leave-p">
+      <h2 id="leave-h">Unsaved changes</h2><p id="leave-p">You have changes on this page that are not saved yet. Save them before you leave?</p>
+      <div class="modal-btns"><button class="ghost" data-lv="stay">Stay</button><span class="sp"></span>
+        <button class="ghost danger" data-lv="discard">Leave without saving</button><button class="primary" data-lv="save" ${ed.editable() ? "" : "disabled"}>Save and leave</button></div></div>`;
+    const end = (v) => { d.remove(); document.removeEventListener("keydown", key, true); done(v); };
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end("stay"); } };
+    d.addEventListener("click", (e) => { const b = e.target.closest("[data-lv]"); if (b) end(b.dataset.lv); else if (e.target === d) end("stay"); });
+    document.addEventListener("keydown", key, true);
+    document.body.appendChild(d); d.querySelector('[data-lv="save"]:not([disabled])')?.focus() || d.querySelector('[data-lv="stay"]').focus();
+  });
+}
+let guardHash = location.hash;
+window.addEventListener("hashchange", async (e) => {
+  const from = guardHash, to = location.hash;
+  const ed = edFor(routeOf(from), from);
+  if (!ed || !ed.dirty() || (ed.keeps && ed.keeps(routeOf(to), to))) { guardHash = to; return; }
+  // hold the navigation: back to the page with the changes (no history entry, no hashchange), then ask
+  e.stopImmediatePropagation();
+  history.replaceState(null, "", from || location.pathname + location.search);
+  const v = await askLeave(ed);
+  if (v === "stay") return;
+  if (v === "save" && !(await saveActive(ed))) return; // the save failed: stay, the bar shows why
+  if (v === "discard") ed.discard();
+  location.hash = to;
+}, true);
+window.addEventListener("beforeunload", (e) => { if (EDITORS.some((x) => x.dirty())) { e.preventDefault(); e.returnValue = ""; } });
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-sb-save]")) { e.preventDefault(); return saveActive(); }
+  if (e.target.closest("[data-sb-discard]")) { e.preventDefault(); const ed = edFor(); if (ed) { SB.err = ""; ed.discard(); render(); } }
+});
+// fields update the page state while typing (without a re-render); the bar follows right after every handler ran
+for (const ev of ["input", "change"]) document.addEventListener(ev, () => setTimeout(paintSaveBar, 0));
+document.addEventListener("keydown", (e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey) && edFor()?.editable()) { e.preventDefault(); saveActive(); } });
+window.addEventListener("hashchange", () => { SB.err = ""; SB.msg = ""; closeDrawer(); render(); window.scrollTo(0, 0); });
 
 async function boot() {
   const saved = localStorage.getItem("theme"); if (saved) document.documentElement.dataset.theme = saved;
@@ -872,8 +957,9 @@ async function boot() {
   render();
   await Promise.allSettled([loadMetrics(), loadDocs()]);
   render();
+  // the 30 s refresh never re-renders under a field being edited (it would take the focus) or a page with unsaved changes
   setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden
-    && !(["access", "policy", "item", "endpoints"].includes(current) && document.activeElement?.closest?.("#app form, #app .filters"))) render(); }, 30000);
+    && !document.activeElement?.closest?.("#app input, #app textarea, #app select, #app form, #app .filters") && !edFor()?.dirty()) render(); }, 30000);
   setInterval(async () => { await loadDocs(); }, 10 * 60000);
 }
 boot();

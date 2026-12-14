@@ -6,7 +6,7 @@
    Data: /papi/endpoints. SPDX-License-Identifier: Apache-2.0 */
 (() => {
   const X = (S.endpoints = { data: null, err: "", note: "", busy: "", loading: false, link: null, arm: "", form: { name: "", owner: "", platform: "ios", site: "" }, set: null, q: "",
-    sel: "", g: null, mode: "link", mab: { mac: "", name: "", owner: "", platform: "iot", group: "" }, ed: "", edf: null });
+    sel: "", g: null, mode: "link", mab: { mac: "", name: "", owner: "", platform: "iot", group: "" }, ed: "", eds: {} });
   const rerender = () => { if (POLICY_ROUTES.includes(current) || current === "item") render(); };
   const day = (iso) => (iso ? String(iso).slice(0, 10) : "—");
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -21,15 +21,33 @@
     } catch (e) { X.err = e.message; }
     X.loading = false; rerender();
   }
-  async function saveGroups() {
-    X.busy = "groups"; X.err = ""; X.note = ""; rerender();
-    try { X.data = await papi("POST", "/endpoints/groups", { groups: X.g.groups, assign: X.g.assign }); X.g = { groups: clone(X.data.groups || []), assign: Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""])) }; X.note = "Groups saved."; }
-    catch (e) { X.err = e.message; }
-    X.busy = ""; rerender();
-  }
   const freshG = () => ({ groups: clone(X.data.groups || []), assign: Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""])) });
-  const gDirty = () => X.g && X.data && (JSON.stringify(X.g.groups) !== JSON.stringify(X.data.groups || []) ||
-    JSON.stringify(X.g.assign) !== JSON.stringify(Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""]))));
+  const groupsDirty = () => !!(X.g && X.data && JSON.stringify(X.g.groups) !== JSON.stringify(X.data.groups || []));
+  const assignDirty = () => (X.g && X.data ? X.data.endpoints.filter((e) => (X.g.assign[e.id] || "") !== (e.group || "")).map((e) => e.id) : []);
+  const gDirty = () => groupsDirty() || assignDirty().length > 0;
+  /* pending endpoint edits (the Edit rows): {id: {name, owner, mac, platform}}; the group is X.g.assign */
+  const EDF = ["name", "owner", "mac", "platform"];
+  const edOf = (e) => ({ name: e.name, owner: e.owner || "", mac: e.mac || "", platform: e.platform });
+  const editsDirty = () => (X.data ? Object.entries(X.eds).filter(([id, f]) => { const e = X.data.endpoints.find((x) => x.id === id); return e && EDF.some((k) => (f[k] || "") !== (edOf(e)[k] || "")); }) : []);
+  const setDirty = () => !!(X.set && X.data && JSON.stringify(X.set) !== JSON.stringify(X.data.settings));
+  const dirty = () => gDirty() || editsDirty().length > 0 || setDirty();
+  function discard() { if (!X.data) return; X.g = freshG(); X.eds = {}; X.ed = ""; X.set = clone(X.data.settings); X.err = ""; }
+  /* the page's one Save: groups, assignments, endpoint edits and onboarding settings in one commit */
+  async function saveAll() {
+    const body = {};
+    if (groupsDirty()) body.groups = X.g.groups;
+    const moved = assignDirty(); if (moved.length || groupsDirty()) body.assign = Object.fromEntries(moved.map((id) => [id, X.g.assign[id] || ""]));
+    const eds = editsDirty(); if (eds.length) body.edits = Object.fromEntries(eds.map(([id, f]) => [id, Object.fromEntries(EDF.map((k) => [k, f[k] || ""]))]));
+    if (setDirty()) body.settings = X.set;
+    X.busy = "save"; X.err = ""; X.note = ""; rerender();
+    try {
+      X.data = await papi("POST", "/endpoints/save", body);
+      X.g = freshG(); X.eds = {}; X.ed = ""; X.set = clone(X.data.settings);
+      X.note = "Saved. The changes are one commit in the config repository.";
+    } catch (e) { X.err = e.message; }
+    X.busy = ""; rerender();
+    return X.err;
+  }
   /* the endpoints visible in the selected group ("" = all), following the pending assignment edits */
   const inSel = (e) => {
     if (X.sel === "") return true;
@@ -52,7 +70,6 @@
     X.note = `Added ${r.endpoint.name} (${r.endpoint.mac}). It logs in with MAB as soon as a policy set allows MAB and a rule matches it.`;
     X.mab = { mac: "", name: "", owner: "", platform: X.mab.platform, group: X.mab.group };
   });
-  const saveEdit = () => act("/endpoints/update", { id: X.ed, ...X.edf }, "edit", () => { X.note = "Endpoint saved."; X.ed = ""; X.edf = null; });
   const create = () => act("/endpoints/create", X.form, "create", (r) => {
     X.link = { id: r.endpoint.id, name: r.endpoint.name, url: absolute(r.link), days: r.expiresDays };
     X.form = { name: "", owner: "", platform: X.form.platform, site: X.form.site };
@@ -63,7 +80,6 @@
   });
   const dropLink = (id) => act("/endpoints/link", { id, revoke: true }, "link:" + id, () => { if (X.link && X.link.id === id) X.link = null; X.note = "The link no longer works."; });
   const remove = (id) => act("/endpoints/delete", { id, confirm: true }, "delete", () => { X.arm = ""; X.note = `Removed ${id}; its certificates are revoked.`; if (location.hash.includes("item?")) location.hash = "#/endpoints"; });
-  const saveSettings = () => act("/endpoints/settings", { value: X.set }, "settings", (r) => { X.set = clone(r.settings); X.note = "Onboarding settings saved. New links and profiles use them."; });
   const absolute = (u) => (/^https?:/.test(u) ? u : location.origin + u);
 
   function qr(text) {
@@ -109,13 +125,14 @@
     : e.status === "mab" ? '<span class="pill ok" title="Logs in with its MAC address (MAB / iPSK)">MAB</span>' : '<span class="pill idle">waiting</span>';
   const groupOpts = (val, none) => `<option value="">${none}</option>${ICCG.rows((X.g || {}).groups || []).map((r) => `<option value="${esc(r.g.id)}" ${val === r.g.id ? "selected" : ""}>${"\u00a0\u00a0".repeat(r.depth)}${esc(r.g.name)}</option>`).join("")}`;
   function editForm(e, d) {
-    const f = X.edf || (X.edf = { name: e.name, owner: e.owner || "", mac: e.mac || "", group: e.group || "", platform: e.platform });
-    return `<form class="acc-add" data-ep-editform="1" style="margin:4px 0">
+    const f = X.eds[e.id] || (X.eds[e.id] = edOf(e));
+    if (!X.g) X.g = freshG();
+    return `<form class="acc-add" data-ep-editform="${esc(e.id)}" style="margin:4px 0">
       <input id="epe-name" value="${esc(f.name)}" placeholder="Name" required><input id="epe-owner" value="${esc(f.owner)}" placeholder="Owner">
       <input id="epe-mac" class="mono" value="${esc(f.mac)}" placeholder="MAC address (for MAB / iPSK)" style="max-width:220px">
-      <select id="epe-group">${groupOpts(f.group, "(no identity group)")}</select>
-      <select id="epe-plat">${Object.entries(d.platforms).map(([k, v]) => `<option value="${k}" ${f.platform === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
-      <button class="primary sm" type="submit" ${X.busy ? "disabled" : ""}>${X.busy === "edit" ? "Saving…" : "Save"}</button></form>`;
+      <select data-ep-grp="${esc(e.id)}" title="Identity group">${groupOpts(X.g.assign[e.id] || "", "(no identity group)")}</select>
+      <select id="epe-plat">${Object.entries(d.platforms).map(([k, v]) => `<option value="${k}" ${f.platform === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></form>
+      <div class="faint acc-hint">Saved with the page's Save button, together with every other change.</div>`;
   }
   function addCard(d) {
     if (!d.canManage) return "";
@@ -141,7 +158,7 @@
       <p class="muted acc-note">The owner opens the link on the device and gets what that system installs on its own: a profile on iPhone, iPad and Mac${d.scep ? " (the device makes its key itself, through SCEP)" : ""}, a PowerShell script on Windows, a certificate file on Android and Linux. The device gets a machine certificate and logs in to ${d.settings.ssid ? `<b>${esc(d.settings.ssid)}</b>` : "the network"} with EAP-TLS; the RADIUS rules see it as type <span class="mono">endpoint</span>.</p></div>`;
   }
   function settingsCard(d) {
-    const s = X.set || d.settings, dis = d.canManage ? "" : "disabled";
+    const s = X.set || (X.set = clone(d.settings)), dis = d.canManage ? "" : "disabled";
     return `<div class="card" style="margin-top:14px"><div class="title"><h2>Onboarding settings</h2><span class="faint">radius.yaml › onboarding</span></div>
       <form class="acc-add" data-ep-set="1" style="margin-top:0">
         <input id="eps-ssid" placeholder="Wi-Fi network (SSID)" value="${esc(s.ssid)}" ${dis}>
@@ -149,8 +166,7 @@
         <label class="pill"><input type="checkbox" id="eps-wired" ${s.wired ? "checked" : ""} ${dis}> wired 802.1X too (Mac, Windows)</label>
         <input id="eps-link" inputmode="numeric" placeholder="Link valid (days)" value="${esc(s.linkDays)}" style="max-width:150px" title="days a link works" ${dis}>
         <input id="eps-cert" inputmode="numeric" placeholder="Certificate (days)" value="${esc(s.certDays)}" style="max-width:150px" title="validity of endpoint certificates" ${dis}>
-        <input id="eps-help" placeholder="Note on the onboarding page, e.g. who to call" value="${esc(s.help)}" style="flex-basis:100%" ${dis}>
-        ${d.canManage ? `<button class="primary sm" type="submit" ${X.busy ? "disabled" : ""}>${X.busy === "settings" ? "Saving…" : "Save"}</button>` : ""}</form>
+        <input id="eps-help" placeholder="Note on the onboarding page, e.g. who to call" value="${esc(s.help)}" style="flex-basis:100%" ${dis}></form>
       <p class="muted acc-note">Apple devices: ${d.scep ? "SCEP, the key never leaves the device." : "the profile carries a key made by ICC (PKCS#12). Set up SCEP for keys made on the device (docs/radius-pki.md, Onboarding)."} RADIUS server name pinned on the devices: <span class="mono">${esc(d.serverName || "not set (ICC_RADIUS_SERVER_NAME)")}</span>.</p></div>`;
   }
 
@@ -165,9 +181,7 @@
       hint: "RADIUS rules match on these groups (IdentityGroup · Name); a rule on a parent group also matches its subgroups." });
     return hero("Endpoints", "Phones, tablets and laptops (BYOD) that onboard themselves with a one-time link for a machine certificate, and devices known by their MAC address (MAB, iPSK), in identity groups the RADIUS policy matches on.",
       [[d.endpoints.length, "endpoints"], [n((e) => e.status === "enrolled"), "enrolled"], [n((e) => !!e.mac), "with MAC"], [n((e) => e.status === "pending"), "waiting"], [n((e) => e.link.state === "active"), "open links"]]) +
-      msgs() + `<div class="ep-grid">${treeCard}<div>${linkCard() + addCard(d) + table(d) + settingsCard(d)}</div></div>` +
-      (gDirty() ? `<div class="grp-savebar"><span>Unsaved group changes</span><button class="ghost sm" data-g-discard="1" ${X.busy ? "disabled" : ""}>Discard</button>
-        <button class="primary sm" data-g-save="1" ${X.busy ? "disabled" : ""}>${X.busy === "groups" ? "Saving…" : "Save changes"}</button></div>` : "");
+      msgs() + `<div class="ep-grid">${treeCard}<div>${linkCard() + addCard(d) + table(d) + settingsCard(d)}</div></div>`;
   };
 
   /* the item page for an endpoint (item.js asks here when an id is not in the inventory) */
@@ -195,7 +209,7 @@
   const gDesc = (id) => [id, ...X.g.groups.filter((g) => g.parent === id).flatMap((g) => gDesc(g.id))];
   document.addEventListener("click", (e) => {
     if (current !== "endpoints" && current !== "item") return;
-    const t = e.target.closest("[data-ep-link],[data-ep-unlink],[data-ep-arm],[data-ep-del],[data-ep-close],[data-ep-copy],[data-ep-mode],[data-ep-edit],[data-g-add],[data-g-addroot],[data-g-del],[data-g-save],[data-g-discard]"); if (!t) return;
+    const t = e.target.closest("[data-ep-link],[data-ep-unlink],[data-ep-arm],[data-ep-del],[data-ep-close],[data-ep-copy],[data-ep-mode],[data-ep-edit],[data-g-add],[data-g-addroot],[data-g-del]"); if (!t) return;
     e.preventDefault();
     if (t.dataset.gAdd !== undefined) { X.g.groups.push({ id: ICCG.genId(X.g.groups), name: "", parent: t.dataset.gAdd || "" }); return rerender(); }
     if (t.dataset.gAddroot !== undefined) { X.g.groups.push({ id: ICCG.genId(X.g.groups), name: "", parent: "" }); return rerender(); }
@@ -206,10 +220,8 @@
       if (X.sel === id) X.sel = parent;
       return rerender();
     }
-    if (t.dataset.gSave !== undefined) return saveGroups();
-    if (t.dataset.gDiscard !== undefined) { X.g = { groups: clone(X.data.groups || []), assign: Object.fromEntries(X.data.endpoints.map((e) => [e.id, e.group || ""])) }; return rerender(); }
     if (t.dataset.epMode) { X.mode = t.dataset.epMode; return rerender(); }
-    if (t.dataset.epEdit) { X.ed = X.ed === t.dataset.epEdit ? "" : t.dataset.epEdit; X.edf = null; return rerender(); }
+    if (t.dataset.epEdit) { X.ed = X.ed === t.dataset.epEdit ? "" : t.dataset.epEdit; return rerender(); } // closing keeps the pending edit
     if (t.dataset.epLink) return newLink(t.dataset.epLink);
     if (t.dataset.epUnlink) return dropLink(t.dataset.epUnlink);
     if (t.dataset.epDel) return remove(t.dataset.epDel);
@@ -225,7 +237,8 @@
   document.addEventListener("input", (e) => {
     const f = { "ep-name": "name", "ep-owner": "owner" }[e.target.id]; if (f) X.form[f] = e.target.value;
     const fm = { "epm-mac": "mac", "epm-name": "name", "epm-owner": "owner" }[e.target.id]; if (fm) X.mab[fm] = e.target.value;
-    const fe = { "epe-name": "name", "epe-owner": "owner", "epe-mac": "mac" }[e.target.id]; if (fe && X.edf) X.edf[fe] = e.target.value;
+    const fe = { "epe-name": "name", "epe-owner": "owner", "epe-mac": "mac" }[e.target.id], ef = e.target.closest("[data-ep-editform]");
+    if (fe && ef && X.eds[ef.dataset.epEditform]) X.eds[ef.dataset.epEditform][fe] = e.target.value;
     if (e.target.dataset.gName !== undefined && X.g) { const g = gFind(e.target.dataset.gName); if (g) g.name = e.target.value; return; }
     const s = { "eps-ssid": "ssid", "eps-link": "linkDays", "eps-cert": "certDays", "eps-help": "help" }[e.target.id]; if (s && X.set) X.set[s] = e.target.value;
     if (e.target.id === "ep-q") { X.q = e.target.value; render(true); const q = $("#ep-q"); if (q && document.activeElement !== q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
@@ -235,8 +248,8 @@
     if (e.target.id === "ep-site") X.form.site = e.target.value;
     if (e.target.id === "epm-plat") X.mab.platform = e.target.value;
     if (e.target.id === "epm-group") X.mab.group = e.target.value;
-    if (e.target.id === "epe-group" && X.edf) X.edf.group = e.target.value;
-    if (e.target.id === "epe-plat" && X.edf) X.edf.platform = e.target.value;
+    const ef = e.target.closest("[data-ep-editform]");
+    if (e.target.id === "epe-plat" && ef && X.eds[ef.dataset.epEditform]) X.eds[ef.dataset.epEditform].platform = e.target.value;
     if (e.target.dataset.gName !== undefined && X.g && current === "endpoints") return rerender(); // the save bar appears
     if (e.target.dataset.epGrp !== undefined && X.g) { X.g.assign[e.target.dataset.epGrp] = e.target.value; return rerender(); }
     if (e.target.dataset.gParent !== undefined && X.g) {
@@ -251,9 +264,16 @@
   document.addEventListener("submit", (e) => {
     if (e.target.closest("[data-ep-form]")) { e.preventDefault(); return create(); }
     if (e.target.closest("[data-ep-mabform]")) { e.preventDefault(); return createMab(); }
-    if (e.target.closest("[data-ep-editform]")) { e.preventDefault(); return saveEdit(); }
-    if (e.target.closest("[data-ep-set]")) { e.preventDefault(); return saveSettings(); }
+    if (e.target.closest("[data-ep-editform],[data-ep-set]")) { e.preventDefault(); if (!X.busy) saveAll(); } // Enter in a field = the page's Save
   });
-  window.addEventListener("hashchange", () => { X.err = ""; X.note = ""; X.arm = ""; X.g = null; X.sel = ""; X.ed = ""; X.edf = null; if (/^#\/(endpoints|item)/.test(location.hash)) load(); });
+  window.addEventListener("hashchange", () => { X.err = ""; X.note = ""; X.arm = ""; X.g = null; X.sel = ""; X.ed = ""; X.eds = {}; X.set = null; if (/^#\/(endpoints|item)/.test(location.hash)) load(); });
+  /* one Save for the page (app.js puts it in the bottom-right corner and asks before leaving with unsaved changes).
+     On an endpoint's item page the Details tab edits the same endpoint. */
+  const itemId = (hash) => decodeURIComponent((String(hash).match(/[?&]id=([^&]+)/) || [])[1] || "");
+  ICCEdit.register({
+    on: (name, hash) => (ICC().features || {}).endpoints && (name === "endpoints" || (name === "item" && !/[?&]t=radius/.test(hash) && !!(X.data && X.data.endpoints.some((e) => e.id === itemId(hash))))),
+    editable: () => !!(X.data && X.data.canManage), dirty, save: saveAll, discard, busy: () => X.busy === "save",
+    label: () => { const n = (groupsDirty() ? 1 : 0) + assignDirty().length + editsDirty().length + (setDirty() ? 1 : 0); return `${n} unsaved change${n === 1 ? "" : "s"}`; },
+  });
   window.ICCEndpoints = { load, get, details };
 })();

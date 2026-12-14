@@ -227,8 +227,8 @@ function mainHtml() {
         <button class="ghost sm" data-folder-act="rename">${icon("edit")}Rename</button><button class="ghost sm danger" data-folder-act="delete" aria-label="Delete folder">${icon("trash")}</button></header>
       <div class="hx-folderpage">
         <section class="card"><div class="title"><h2>Instructions</h2><span class="faint">system prompt for every chat in this folder and its subfolders</span></div>
-          <textarea id="hx-ins" rows="7" placeholder="e.g. You are working on the branch office. Always check the firewall first. Answer in German.">${esc(f.instructions || "")}</textarea>
-          <div class="row" style="margin-top:8px"><button class="primary" id="hx-ins-save">Save</button><span class="faint" id="hx-ins-msg">Stored in Git: ${esc((ICC().repo || {}).settings || "settings")}/hermes/${esc(S.me?.user || "")}.yaml</span></div></section>
+          <textarea id="hx-ins" data-fid="${esc(f.id)}" rows="7" placeholder="e.g. You are working on the branch office. Always check the firewall first. Answer in German.">${esc(S.hx.ins && S.hx.ins.fid === f.id ? S.hx.ins.text : f.instructions || "")}</textarea>
+          <div class="faint" style="margin-top:8px">Save (bottom right) stores it in Git: ${esc((ICC().repo || {}).settings || "settings")}/hermes/${esc(S.me?.user || "")}.yaml</div></section>
         <section class="card"><div class="title"><h2>Chats (${chats.length})</h2></div>
           ${chats.length ? `<ul class="list">${chats.map((c) => `<li><a href="#/hermes?c=${c.id}" style="flex:1"><b>${esc(c.title)}</b></a><span class="faint">${fPath(c.folder).slice(fPath(f.id).length).map((x) => esc(x.name)).join(" / ")}</span><span class="when">${esc(fmtDT(c.updated * 1000))}</span></li>`).join("")}</ul>` : '<div class="empty">No chats in this folder yet.</div>'}</section>
       </div>`;
@@ -297,6 +297,7 @@ function paintMain(keepScroll) {
   const box = $("#hx-msgs"), top = box ? box.scrollTop : 0, near = !box || nearBottom(box);
   m.innerHTML = mainHtml(); afterMain();
   const nb = $("#hx-msgs"); if (keepScroll && nb && !near) nb.scrollTop = top;
+  ICCEdit.paint(); // a folder page has the Save button (instructions)
 }
 let sideSig = "";
 function paintSide() {
@@ -442,7 +443,7 @@ async function folderDelete(id) {
 document.addEventListener("click", async (e) => {
   if (!$("#hx")) return;
   if ($("#hx-menu") && !e.target.closest("#hx-menu")) closeMenu();
-  const t = e.target.closest("#hx-new,#hx-newfolder,#hx-arch,#hx-nofolder,#hx-rename,#hx-stop,#hx-ins-save,#hx-jump,#hx-allsteps,[data-toggle],[data-menu-chat],[data-menu-folder],[data-chat-act],[data-folder-act],[data-sugg],[data-joblog]");
+  const t = e.target.closest("#hx-new,#hx-newfolder,#hx-arch,#hx-nofolder,#hx-rename,#hx-stop,#hx-jump,#hx-allsteps,[data-toggle],[data-menu-chat],[data-menu-folder],[data-chat-act],[data-folder-act],[data-sugg],[data-joblog]");
   if (!t) return;
   e.preventDefault(); e.stopPropagation();
   const c = S.hx.chat, fid = hxR().f;
@@ -454,7 +455,6 @@ document.addEventListener("click", async (e) => {
   if (t.id === "hx-nofolder") { S.hx.newFolder = null; return paintMain(); }
   if (t.id === "hx-rename") { const n = prompt("Chat title", c.title); if (n) chatPatch(c.id, { title: n }); return; }
   if (t.id === "hx-stop") { const last = c.messages[c.messages.length - 1]; if (!last.job) return; if (!confirm(`Stop ${AGENT()}? Work done so far stays, the run ends now.`)) return; t.disabled = true; t.lastChild.textContent = "Stopping…"; try { await papi("POST", `/hermes/jobs/${last.job}/stop`, {}); t.disabled = true; } catch (err) { alert(err.message); } return; }
-  if (t.id === "hx-ins-save") { const msg = $("#hx-ins-msg"); msg.textContent = "saving to Git…"; if (await folderOp({ op: "update", id: fid, instructions: $("#hx-ins").value })) msg.textContent = "Saved to Git."; paintSide(); return; }
   if (t.dataset.toggle) { S.hx.open[t.dataset.toggle] = !S.hx.open[t.dataset.toggle]; saveOpen(); return paintSide(); }
   if (t.dataset.menuChat) return chatMenu(t, t.dataset.menuChat);
   if (t.dataset.menuFolder) return folderMenu(t, t.dataset.menuFolder);
@@ -473,6 +473,7 @@ document.addEventListener("keydown", (e) => { if (e.target.id === "hx-in" && e.k
 let qTimer = null;
 document.addEventListener("input", (e) => {
   if (e.target.id === "hx-in") { S.hx.draft = e.target.value; autosize(e.target); }
+  if (e.target.id === "hx-ins") S.hx.ins = { fid: e.target.dataset.fid, text: e.target.value };
   if (e.target.id === "hx-q") {
     S.hx.q = e.target.value; S.hx.qIds = null; paintSide(); clearTimeout(qTimer);
     if (S.hx.q.length >= 3) qTimer = setTimeout(async () => { try { const d = await papi("GET", `/hermes/chats?q=${encodeURIComponent(S.hx.q)}`); S.hx.qIds = new Set(d.chats.map((c) => c.id)); paintSide(); } catch (_) { /* ignore */ } }, 300);
@@ -497,3 +498,18 @@ document.addEventListener("drop", async (e) => {
   const busy = S.hx.chats.some((c) => c.running) || S.hermes.some((j) => j.status === "running" || j.status === "queued");
   setTimeout(() => { if (current === "hermes" && $("#hx") && document.visibilityState === "visible" && !$("#hx-menu")) hxRefreshSide(); sideLoop(); }, busy ? 4000 : 20000);
 })();
+
+/* a folder's instructions: the page's one Save (bottom right, app.js), which also asks before leaving unsaved text */
+{
+  const insDirty = () => !!(S.hx.ins && fById(S.hx.ins.fid) && S.hx.ins.text !== (fById(S.hx.ins.fid).instructions || ""));
+  let insBusy = false;
+  ICCEdit.register({
+    on: (name, hash) => name === "hermes" && /[?&]f=/.test(hash) && !/[?&]c=/.test(hash), editable: () => !!$("#hx-ins"), dirty: insDirty, busy: () => insBusy,
+    discard: () => { S.hx.ins = null; },
+    async save() {
+      const { fid, text } = S.hx.ins; insBusy = true; ICCEdit.paint();
+      try { const d = await papi("POST", "/hermes/folders", { op: "update", id: fid, instructions: text }); S.hx.folders = d.folders; S.hx.ins = null; await hxLoad(); paintSide(); return ""; }
+      catch (e) { return e.message; } finally { insBusy = false; }
+    },
+  });
+}

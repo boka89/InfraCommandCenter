@@ -938,11 +938,6 @@ input.rr-in { font: 400 13px/1.4 var(--font); color: var(--fg); background: var(
 .grp-parentrow label { font-size: 11px; color: var(--muted); }
 .grp-parentrow select { font: 400 12.5px/1.4 var(--font); color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: var(--r-sm); padding: 2px 2px; flex: 1; min-width: 0; }
 .grp-parentrow select:hover, .grp-parentrow select:focus { border-color: var(--border2); background: var(--surface2); color: var(--fg); }
-.grp-savebar { position: fixed; right: 18px; bottom: 18px; z-index: 30; display: flex; gap: 8px; align-items: center;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 10px 14px;
-  box-shadow: 0 8px 30px color-mix(in srgb, #000 35%, transparent); }
-.grp-savebar span { color: var(--muted); font-size: 13px; }
-
 /* RADIUS policy: ISE-style conditions / permissions rows */
 .ise-block { margin-top: 4px; }
 .ise-row { display: flex; gap: 8px; align-items: baseline; }
@@ -984,3 +979,53 @@ input.rr-in { font: 400 13px/1.4 var(--font); color: var(--fg); background: var(
 .ise-frow > label { font-size: 12.5px; color: var(--muted); text-align: right; align-self: start; padding-top: 9px; }
 .ise-attrs pre, pre.ise-reply { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 10px 12px; font-size: 12.5px; white-space: pre-wrap; margin: 4px 0 0; }
 .ep-mode { margin-bottom: 10px; }
+
+/* ---------- one Save per page: fixed bar in the bottom-right corner (app.js paintSaveBar) ---------- */
+.savebar { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 30; display: flex; gap: 8px; align-items: center;
+  max-width: calc(100vw - 36px); background: var(--raise); border: 1px solid var(--border2); border-radius: var(--r); padding: 8px 8px 8px 14px;
+  box-shadow: 0 8px 30px color-mix(in srgb, #000 35%, transparent); }
+.savebar .sb-state { color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; }
+.savebar.dirty { border-color: color-mix(in srgb, var(--accent) 55%, var(--border2)); }
+.savebar.dirty .sb-state { color: var(--fg); }
+.savebar.err .sb-state { color: var(--l3-ink); white-space: normal; }
+.savebar .sb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.savebar button.primary { padding: 7px 18px; }
+body.has-savebar main { padding-bottom: 96px; }
+@media (max-width: 640px) {
+  .savebar { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); max-width: none; }
+  .savebar .sb-state { flex: 1; }
+  .savebar:not(.dirty):not(.err):not(.msg) { left: auto; }    /* nothing to save: just the button, out of the way */
+  .savebar:not(.dirty):not(.err):not(.msg) .sb-state { display: none; }
+}
+
+/* the "unsaved changes" question before leaving a page */
+.modal-back { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, #000 45%, transparent); animation: drawer-in .15s var(--ease); }
+.modal { width: min(500px, 100%); background: var(--raise); border: 1px solid var(--border2); border-radius: var(--r); box-shadow: var(--lift); padding: 20px 22px; }
+.modal h2 { margin: 0 0 8px; font-size: 18px; }
+.modal p { margin: 0 0 18px; color: var(--muted); }
+.modal-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.modal .ghost.danger { color: var(--l3-ink); }
+@media (max-width: 480px) { .modal-btns { flex-direction: column-reverse; align-items: stretch; } .modal-btns .sp { display: none; } .modal-btns button { justify-content: center; } }
+
+/* ---------- small screens ---------- */
+.tabs { overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs a { white-space: nowrap; flex: none; }
+.ep-grid > *, .acc-cols > *, .grid > * { min-width: 0; }
+.card.pad0 { overflow-x: auto; }
+@media (max-width: 1100px) { .ep-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) {
+  .side { position: static; }
+  nav { scrollbar-width: none; } nav::-webkit-scrollbar { display: none; }
+  .card { overflow-x: auto; }
+  .acc-cols { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  main { padding: 14px 10px 40px; }
+  .card { padding: 14px 12px; }
+  .acc-add > input, .acc-add > select { flex: 1 1 100%; max-width: none !important; min-width: 0; }
+  .filters { flex-wrap: wrap; }
+  .filters input[type=search] { flex: 1 1 100%; min-width: 0; }
+  .ip-ctrl .pill { white-space: normal; flex-wrap: wrap; }
+  .kv { grid-template-columns: 96px minmax(0, 1fr); }
+}

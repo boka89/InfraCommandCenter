@@ -8,7 +8,7 @@
    the config repository; events, agent health and identity PSKs on the data volume). Every save is a commit; the
    RADIUS agents pick it up within one poll. SPDX-License-Identifier: Apache-2.0 */
 (() => {
-  const R = (S.radius = { data: null, dev: {}, err: "", note: "", busy: "", loading: false, sets: null, profs: null, open: "", edit: "", test: { method: "eap-tls" },
+  const R = (S.radius = { data: null, dev: {}, err: "", note: "", busy: "", loading: false, sets: null, profs: null, defs: null, open: "", edit: "", test: { method: "eap-tls" },
     testRes: null, lq: "", ld: "all", devForm: {}, shown: {} });
   const rerender = () => { if (POLICY_ROUTES.includes(current) || current === "item") render(); };
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -25,7 +25,7 @@
     if (R.loading) return; R.loading = true;
     try {
       if (device) R.dev[device] = await papi("GET", `/radius?device=${encodeURIComponent(device)}`);
-      else { R.data = await papi("GET", "/radius"); if (!dirtySets()) R.sets = clone(R.data.policySets); if (!dirtyProfs()) R.profs = clone(custom(R.data)); }
+      else { R.data = await papi("GET", "/radius"); if (!dirtySets()) R.sets = clone(R.data.policySets); if (!dirtyProfs()) R.profs = clone(custom(R.data)); if (!dirtyDefs()) R.defs = clone(R.data.defaults); }
       R.err = "";
     } catch (e) { R.err = e.message; }
     R.loading = false; rerender();
@@ -33,15 +33,25 @@
   const dirtySets = () => !!(R.sets && R.data && JSON.stringify(R.sets) !== JSON.stringify(R.data.policySets));
   const strip = (p) => { const q = { ...p }; delete q.pskSet; delete q.pskValue; return q; };
   const dirtyProfs = () => !!(R.profs && R.data && (JSON.stringify(R.profs.map(strip)) !== JSON.stringify(custom(R.data).map(strip)) || R.profs.some((p) => p.pskValue)));
-  async function save(section, value, what) {
-    R.busy = section; R.err = ""; R.note = ""; rerender();
+  const dirtyDefs = () => !!(R.defs && R.data && JSON.stringify(R.defs) !== JSON.stringify(R.data.defaults));
+  const dirty = () => dirtySets() || dirtyProfs() || dirtyDefs();
+  /* the RADIUS policy page's one Save (bottom right, app.js): policy sets, authorization profiles and the CRL
+     setting together, one commit */
+  async function saveAll() {
+    const sections = {};
+    if (dirtySets()) sections.policySets = R.sets;
+    if (dirtyProfs()) sections.profiles = R.profs;
+    if (dirtyDefs()) sections.defaults = R.defs;
+    R.busy = "save"; R.err = ""; R.note = ""; rerender();
     try {
-      R.data = await papi("POST", "/radius/save", { section, value });
-      R.sets = clone(R.data.policySets); R.profs = clone(custom(R.data)); R.edit = "";
-      R.note = `${what} saved. The RADIUS servers apply it within a few seconds.`;
+      R.data = await papi("POST", "/radius/save", { sections });
+      R.sets = clone(R.data.policySets); R.profs = clone(custom(R.data)); R.defs = clone(R.data.defaults); R.edit = "";
+      R.note = "Saved. The RADIUS servers apply it within a few seconds.";
     } catch (e) { R.err = e.message; }
     R.busy = ""; rerender();
+    return R.err;
   }
+  function discard() { if (!R.data) return; R.sets = clone(R.data.policySets); R.profs = clone(custom(R.data)); R.defs = clone(R.data.defaults); R.edit = ""; R.err = ""; }
   async function test() {
     R.busy = "test"; rerender();
     try { R.testRes = await papi("POST", "/radius/test", R.test); R.err = ""; } catch (e) { R.err = e.message; R.testRes = null; }
@@ -105,8 +115,7 @@
     return `<div class="card pad0"><div class="title ise-title"><h2>Policy Sets</h2><span class="faint">first match wins · <span class="mono">${esc(d.file)}</span></span></div>
       <table class="tbl acc-tbl ise-tbl"><thead><tr><th style="width:56px">Status</th><th>Policy Set Name</th><th>Conditions</th><th>Allowed Protocols</th><th>Hits</th><th></th><th style="width:70px">View</th></tr></thead>
       <tbody>${rows}</tbody></table>
-      ${can ? `<div class="acc-add ise-foot"><button class="ghost sm" data-rs-add="1">+ Add a policy set</button><span class="sp"></span>
-        ${dirtySets() ? `<button class="ghost sm" data-rs-reset="1">Discard changes</button>` : ""}<button class="primary sm" data-rs-save="1" ${dirtySets() && !R.busy ? "" : "disabled"}>${R.busy === "policySets" ? "Saving…" : "Save"}</button></div>` : ""}</div>
+      ${can ? `<div class="acc-add ise-foot"><button class="ghost sm" data-rs-add="1">+ Add a policy set</button></div>` : ""}</div>
       ${testCard(d)}`;
   }
   function setForm(s, i, d, isDef) {
@@ -152,8 +161,7 @@
           ${rrows}
           <tr class="ise-default"><td>${status(true)}</td><td><b>Default</b></td><td><span class="faint">—</span></td><td>${profSel(d, `${p}.default`, s.default || "deny")}</td><td>${hits(d, `rule:${s.id}/default`)}</td><td></td></tr>
         </tbody></table>
-        ${can ? `<div class="acc-add ise-foot"><button class="ghost sm" data-rr-add="1">+ Add a rule</button><a class="btn ghost sm" href="#/rules?v=profiles">Authorization profiles</a><span class="sp"></span>
-          ${dirtySets() ? `<button class="ghost sm" data-rs-reset="1">Discard changes</button>` : ""}<button class="primary sm" data-rs-save="1" ${dirtySets() && !R.busy ? "" : "disabled"}>${R.busy === "policySets" ? "Saving…" : "Save"}</button></div>` : ""}</div>
+        ${can ? `<div class="acc-add ise-foot"><button class="ghost sm" data-rr-add="1">+ Add a rule</button><a class="btn ghost sm" href="#/rules?v=profiles">Authorization profiles</a></div>` : ""}</div>
       ${testCard(d)}`;
   }
 
@@ -188,8 +196,7 @@
     return `<div class="card pad0"><div class="title ise-title"><h2>Authorization Profiles</h2><span class="faint">Policy Elements › Results · <span class="mono">${esc(d.file)}</span></span></div>
       <table class="tbl acc-tbl ise-tbl"><thead><tr><th>Name</th><th>Access Type</th><th>VLAN</th><th>ACL (Filter-ID)</th><th>Reauth</th><th>iPSK</th><th>Used by</th><th></th></tr></thead>
       <tbody>${builtin}${profs.map(row).join("")}</tbody></table>
-      ${can ? `<div class="acc-add ise-foot"><button class="ghost sm" data-rp-add="1">+ Add a profile</button><span class="sp"></span>
-        ${dirtyProfs() ? `<button class="ghost sm" data-rp-reset="1">Discard changes</button>` : ""}<button class="primary sm" data-rp-save="1" ${dirtyProfs() && !R.busy ? "" : "disabled"}>${R.busy === "profiles" ? "Saving…" : "Save"}</button></div>` : ""}</div>
+      ${can ? `<div class="acc-add ise-foot"><button class="ghost sm" data-rp-add="1">+ Add a profile</button></div>` : ""}</div>
       <p class="muted acc-note" style="margin-top:10px">Identity PSKs are secrets: they are kept on ICC's data volume (not in Git) and reach the RADIUS servers only inside their token-protected policy bundle.</p>`;
   }
   function profForm(p, i, d) {
@@ -237,12 +244,12 @@
     return `<div class="card"><div class="title"><h2>RADIUS servers</h2><span class="faint">certificate name <span class="mono">${esc(d.serverName || "—")}</span></span></div>${body}</div>`;
   }
   function serversView(d) {
-    const df = d.defaults;
+    const df = R.defs || (R.defs = clone(d.defaults));
     return `${agentsCard(d)}<div class="acc-cols" style="margin-top:14px">
       <div class="card"><div class="title"><h2>Certificate revocation</h2></div>
         <dl class="kv"><dt>CRL expired</dt><dd><select id="rr-stale" ${d.canManage ? "" : "disabled"}>${["reject", "accept"].map((v) => `<option ${df.staleCrl === v ? "selected" : ""}>${v}</option>`).join("")}</select></dd></dl>
         <p class="muted acc-note">The CRL is valid for 7 days. If the CA and ICC are both down longer than that, "reject" stops all EAP-TLS logins (safe), "accept" keeps them working but ignores new revocations.</p>
-        ${d.canManage ? `<button class="ghost sm" data-rr-defaults="1" ${R.busy ? "disabled" : ""}>Save</button>` : ""}</div>
+</div>
       <div class="card"><div class="title"><h2>Accounting and NAS clients</h2></div>
         <dl class="kv"><dt>Accounting</dt><dd>on, every login is in the <a href="#/log">RADIUS live log</a></dd><dt>NAS clients</dt><dd>${(d.nasClients || []).length} · set the RADIUS secret on <a href="#/netdev">Network devices</a></dd></dl></div></div>`;
   }
@@ -274,6 +281,7 @@
 
   /* ---------- RADIUS tab on a device ---------- */
   function itemCards(it) {
+    R.cur = it.id; // the device whose RADIUS settings this page edits (the page's Save)
     const d = R.dev[it.id];
     if (!d) { load(it.id); return `<div class="card" style="margin-top:14px"><div class="empty">Loading RADIUS settings…</div></div>`; }
     const s = R.devForm[it.id] || (R.devForm[it.id] = clone(d.device.settings));
@@ -286,8 +294,7 @@
         <form class="acc-add" data-rd-form="${esc(it.id)}">
           <label class="pill"><input type="checkbox" id="rd-en" ${s.enabled ? "checked" : ""} ${d.canManage ? "" : "disabled"}> RADIUS logins allowed</label>
           <select id="rd-pol" ${d.canManage ? "" : "disabled"}><option value="">Follow the policy sets</option>${d.profiles.map((p) => `<option value="${esc(p.id)}" ${s.profile === p.id ? "selected" : ""}>Always: ${esc(p.name || p.id)}</option>`).join("")}</select>
-          <input id="rd-vlan" inputmode="numeric" placeholder="VLAN override" value="${esc(s.vlan || "")}" style="max-width:150px" ${d.canManage ? "" : "disabled"}>
-          ${d.canManage ? `<button class="primary sm" type="submit" ${R.busy ? "disabled" : ""}>${R.busy === "device" ? "Saving…" : "Save"}</button>` : ""}</form>
+          <input id="rd-vlan" inputmode="numeric" placeholder="VLAN override" value="${esc(s.vlan || "")}" style="max-width:150px" ${d.canManage ? "" : "disabled"}></form>
         <p class="muted acc-note">${d.device.mac ? `MAC <span class="mono">${esc(d.device.mac)}</span> (MAB). ` : ""}${eff ? `Today (${esc(METHOD[eff.method] || "")}): ${esc(eff.reason)}${eff.reply && eff.reply["Tunnel-Private-Group-Id"] ? ` VLAN ${esc(eff.reply["Tunnel-Private-Group-Id"])}.` : ""}` : "Checking which rule applies…"} <a href="#/rules">Policy Sets</a></p></div>
       ${d.agent ? `<div class="card" style="margin-top:14px"><div class="title"><h2>Server certificate</h2>
           <button class="ghost sm" data-rad-renew="${esc(d.agent.name)}" ${R.busy ? "disabled" : ""} title="Have this RADIUS pod re-key itself and get a new certificate">${R.busy === "renew" ? "Renewing…" : "Renew now"}</button></div>
@@ -308,6 +315,7 @@
     try { R.dev[id] = await papi("POST", "/radius/device", { device: id, ...R.devForm[id] }); R.devForm[id] = clone(R.dev[id].device.settings); R.test = {}; R.testRes = null; R.note = "Saved. The RADIUS servers apply it within a few seconds."; }
     catch (e) { R.err = e.message; }
     R.busy = ""; rerender();
+    return R.err;
   }
   async function showPsk(id) {
     if (R.shown[id]) { delete R.shown[id]; return rerender(); }
@@ -337,15 +345,12 @@
 
   document.addEventListener("click", (e) => {
     if (!POLICY_ROUTES.includes(current) && current !== "item") return;
-    const t = e.target.closest("[data-rs-tab],[data-rs-add],[data-rs-edit],[data-rs-up],[data-rs-down],[data-rs-del],[data-rs-save],[data-rs-reset],[data-rr-add],[data-rr-edit],[data-rr-up],[data-rr-down],[data-rr-del],[data-rr-dup],[data-rc-del],[data-rp-add],[data-rp-edit],[data-rp-dup],[data-rp-del],[data-rp-save],[data-rp-reset],[data-rp-show],[data-rr-defaults],[data-rad-renew]");
+    const t = e.target.closest("[data-rs-tab],[data-rs-add],[data-rs-edit],[data-rs-up],[data-rs-down],[data-rs-del],[data-rr-add],[data-rr-edit],[data-rr-up],[data-rr-down],[data-rr-del],[data-rr-dup],[data-rc-del],[data-rp-add],[data-rp-edit],[data-rp-dup],[data-rp-del],[data-rp-show],[data-rad-renew]");
     if (!t) return;
     e.preventDefault(); const ds = t.dataset; R.note = ""; R.err = "";
     if (ds.rsTab) { location.hash = ds.rsTab === "sets" ? "#/rules" : `#/rules?v=${ds.rsTab}`; return; }
     if (ds.radRenew) return renew(ds.radRenew);
-    if (ds.rrDefaults) return save("defaults", { staleCrl: $("#rr-stale").value }, "CRL setting");
-    if (ds.rsSave) return save("policySets", R.sets, "Policy sets");
-    if (ds.rsReset) { R.sets = clone(R.data.policySets); R.edit = ""; }
-    else if (ds.rsAdd) { const n = R.sets.length; R.sets.splice(n - 1, 0, { id: slug(`set-${n}`, new Set(R.sets.map((s) => s.id)), "set"), name: `New policy set ${n}`, enabled: true, match: {}, methods: ["eap-tls", "mab"], unknownMac: "reject", rules: [], default: "deny" }); R.edit = `set:${n - 1}`; }
+    if (ds.rsAdd) { const n = R.sets.length; R.sets.splice(n - 1, 0, { id: slug(`set-${n}`, new Set(R.sets.map((s) => s.id)), "set"), name: `New policy set ${n}`, enabled: true, match: {}, methods: ["eap-tls", "mab"], unknownMac: "reject", rules: [], default: "deny" }); R.edit = `set:${n - 1}`; }
     else if (ds.rsEdit) toggle(`set:${ds.rsEdit}`);
     else if (ds.rsUp || ds.rsDown) { const i = +(ds.rsUp || ds.rsDown); swap(R.sets, i, ds.rsUp ? i - 1 : i + 1); R.edit = ""; }
     else if (ds.rsDel) { R.sets.splice(+ds.rsDel, 1); R.edit = ""; }
@@ -359,8 +364,6 @@
       else if (ds.rrDel) { s.rules.splice(+ds.rrDel, 1); R.edit = ""; }
       else { const j = +(ds.rrUp || ds.rrDown); swap(s.rules, j, ds.rrUp ? j - 1 : j + 1); R.edit = ""; }
     }
-    else if (ds.rpSave) return save("profiles", R.profs, "Authorization profiles");
-    else if (ds.rpReset) { R.profs = clone(custom(R.data)); R.edit = ""; }
     else if (ds.rpAdd) { const taken = new Set([...R.profs.map((p) => p.id), "permit", "deny"]); R.profs.push({ id: slug(`profile-${R.profs.length + 1}`, taken, "profile"), name: `New profile ${R.profs.length + 1}`, action: "accept" }); R.edit = `prof:${R.profs.length - 1}`; }
     else if (ds.rpEdit) toggle(`prof:${ds.rpEdit}`);
     else if (ds.rpDup) { const j = +ds.rpDup, p = clone(R.profs[j]); const taken = new Set([...R.profs.map((x) => x.id), "permit", "deny"]); p.id = slug(p.id + "-copy", taken, "profile"); p.name = `${p.name} (copy)`; delete p.pskSet; R.profs.splice(j + 1, 0, p); R.edit = `prof:${j + 1}`; }
@@ -373,7 +376,7 @@
       e.preventDefault(); const v = (id) => ($(id) ? $(id).value.trim() : "");
       R.test = { method: v("#rr-t-method") || "eap-tls", device: v("#rr-t-dev"), mac: v("#rr-t-mac"), nas: v("#rr-t-nas"), ssid: v("#rr-t-ssid") }; return test();
     }
-    const df = e.target.closest("[data-rd-form]"); if (df) { e.preventDefault(); return saveDevice(df.dataset.rdForm); }
+    const df = e.target.closest("[data-rd-form]"); if (df) { e.preventDefault(); if (!R.busy) saveDevice(df.dataset.rdForm); } // Enter = the page's Save
   });
   document.addEventListener("change", (e) => {
     const t = e.target, id = (location.hash.match(/[?&]id=([^&]+)/) || [])[1];
@@ -381,6 +384,7 @@
     if (t.dataset.rcAdd !== undefined) { if (t.value) { const [o] = at(`${t.dataset.rcAdd}.x`); o[t.value] = []; } return rerender(); }
     if (bind(t)) return rerender();
     if (t.id === "rr-ld") { R.ld = t.value; return rerender(); }
+    if (t.id === "rr-stale" && R.defs) { R.defs.staleCrl = t.value; return; }
     if (t.id === "rr-t-method") { R.test = { ...R.test, method: t.value }; R.testRes = null; return rerender(); }
     if (id && ["rd-en", "rd-pol"].includes(t.id)) { const s = R.devForm[decodeURIComponent(id)]; if (s) { if (t.id === "rd-en") s.enabled = t.checked; else s.profile = t.value; rerender(); } }
   });
@@ -396,5 +400,14 @@
     if (/^#\/(policy|endpoints|netdev|rules|nas|log|ca|certs)/.test(location.hash)) load();
     if (/^#\/item/.test(location.hash)) { R.dev = {}; R.devForm = {}; R.test = { method: "eap-tls" }; R.testRes = null; }
   });
+  /* one Save per page, bottom right (app.js). RADIUS policy: the sub-views (policy sets, one set, profiles,
+     servers) are one page, so moving between them keeps the pending changes. Device RADIUS tab: its settings. */
+  const devNorm = (x) => JSON.stringify({ enabled: !!(x || {}).enabled, profile: (x || {}).profile || "", vlan: +(x || {}).vlan || 0 });
+  const devDirty = (id) => !!(id && R.dev[id] && R.devForm[id] && devNorm(R.devForm[id]) !== devNorm(R.dev[id].device.settings));
+  ICCEdit.register({ on: (name) => name === "rules", keeps: (name) => name === "rules", editable: () => !!(R.data && R.data.canManage),
+    dirty, save: saveAll, discard, busy: () => R.busy === "save" });
+  ICCEdit.register({ on: (name, hash) => name === "item" && /[?&]t=radius/.test(hash), editable: () => !!(R.dev[R.cur] || {}).canManage,
+    dirty: () => devDirty(R.cur), save: () => saveDevice(R.cur), busy: () => R.busy === "device",
+    discard: () => { if (R.dev[R.cur]) R.devForm[R.cur] = clone(R.dev[R.cur].device.settings); } });
   window.ICCRadius = { view, itemCards, load };
 })();

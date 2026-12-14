@@ -50,8 +50,11 @@
     try { P.data = Object.assign(P.data, { templates: await papi("POST", "/pki/templates", { value: P.tmpl }) }); P.tmpl = null; P.note = "Signing templates saved."; }
     catch (e) { P.err = e.message; }
     P.busy = ""; rerender();
+    return P.err;
   }
   const tmplRows = () => [...P.data.templates.preset.map((t) => ({ ...t, preset: true })), ...P.data.templates.custom];
+  const tmplNorm = (l) => JSON.stringify((l || []).map((t) => ({ id: t.id, name: t.name || "", days: String(t.days ?? ""), cn: t.cn || "", sans: t.sans || [] })));
+  const tmplDirty = () => !!(P.tmpl && P.data && tmplNorm(P.tmpl) !== tmplNorm(tmplRows()));
 
   const revokeCell = (c) => {
     if (c.state !== "active" || !P.data.canManage) return c.state === "revoked" ? `<span class="faint">${esc(day(c.revokedAt))} · ${esc(c.reason || "")}</span>` : "";
@@ -87,7 +90,9 @@
   }
   /* signing templates: predefined (read-only) plus custom ones in cert-templates.yaml */
   function templatesCard(d) {
-    const editing = P.tmpl !== null;
+    // administrators edit the templates in place; the page's Save (bottom right) stores them
+    if (d.canManage && !P.tmpl) P.tmpl = tmplRows();
+    const editing = d.canManage;
     const list = editing ? P.tmpl : [...d.templates.preset, ...d.templates.custom];
     const row = (t, i) => editing
       ? `<tr><td><input data-tp-name="${i}" value="${esc(t.name)}" placeholder="Name"><div class="sub mono">${esc(t.id)}</div></td>
@@ -101,11 +106,7 @@
     return `<div class="card" style="margin-top:14px"><div class="title"><h2>Signing templates</h2><span class="faint">cert-templates.yaml</span></div>
       <table class="tbl acc-tbl"><thead><tr><th>Template</th><th>Valid</th><th>CN fallback</th><th>SANs</th><th></th></tr></thead><tbody>
       ${list.map(row).join("") || '<tr><td colspan="5" class="faint">No templates.</td></tr>'}</tbody></table>
-      ${d.canManage ? `<div class="acc-add">${editing
-        ? `<button class="ghost sm" data-tp-add="1">Add a template</button><span class="sp"></span>
-           <button class="ghost sm" data-tp-cancel="1">Discard</button>
-           <button class="primary sm" data-tp-save="1" ${P.busy ? "disabled" : ""}>${P.busy === "templates" ? "Saving…" : "Save templates"}</button>`
-        : `<button class="ghost sm" data-tp-edit="1">Edit templates</button>`}</div>
+      ${d.canManage ? `<div class="acc-add"><button class="ghost sm" data-tp-add="1">Add a template</button></div>
       <p class="muted acc-note">A template pre-fills issuing (Policy › Certificates and the device RADIUS tab): validity, an optional common name for CSRs without one, and extra SANs. Device, server and user certificate templates exist out of the box; until the first save they are built in, after it everything lives in <span class="mono">cert-templates.yaml</span>. Duplicate a template to derive one (e.g. a 90-day device certificate).</p>` : ""}</div>`;
   }
   /* issue from a CSR: optionally tied to an inventory device or endpoint (adds urn:icc:device:<id>) */
@@ -182,8 +183,6 @@
     const arm = e.target.closest("[data-pki-arm]"); if (arm) { e.preventDefault(); P.arm = arm.dataset.pkiArm; P.reason = "unspecified"; return rerender(); }
     if (e.target.closest("[data-pki-cancel]")) { e.preventDefault(); P.arm = ""; return rerender(); }
     const go = e.target.closest("[data-pki-go]"); if (go) { e.preventDefault(); return revoke(go.dataset.pkiGo); }
-    if (e.target.closest("[data-tp-edit]")) { P.tmpl = tmplRows(); return rerender(); }
-    if (e.target.closest("[data-tp-cancel]")) { P.tmpl = null; return rerender(); }
     if (e.target.closest("[data-tp-add]")) { P.tmpl.push({ id: `tmpl-${P.tmpl.length + 1}`, name: "", days: 365, cn: "", sans: [] }); return rerender(); }
     const tdup = e.target.closest("[data-tp-dup]"); if (tdup) {
       const i = +tdup.dataset.tpDup, t = P.tmpl[i];
@@ -191,7 +190,6 @@
       return rerender();
     }
     const tdel = e.target.closest("[data-tp-del]"); if (tdel) { P.tmpl.splice(+tdel.dataset.tpDel, 1); return rerender(); }
-    if (e.target.closest("[data-tp-save]")) return saveTemplates();
   });
   document.addEventListener("input", (e) => {
     const m = { "pki-csr": "csr", "pki-dns": "dns", "pki-pw": "pw", "pki-days": "days", "pki-device": "device" }[e.target.id]; if (m) P.form[m] = e.target.value;
@@ -213,5 +211,8 @@
     return issue(f.dataset.pkiForm || P.form.device || "");
   });
   window.addEventListener("hashchange", () => { P.err = ""; P.note = ""; P.arm = ""; if ((POLICY_ROUTES.some((r) => location.hash.startsWith(`#/${r}`)) || /^#\/item/.test(location.hash)) && enabled()) load(); });
+  /* Certificate authority page: the signing templates are its only editable part; one Save, bottom right (app.js) */
+  ICCEdit.register({ on: (name) => name === "ca", editable: () => !!(P.data && P.data.canManage && enabled()), dirty: tmplDirty, save: saveTemplates,
+    busy: () => P.busy === "templates", discard: () => { P.tmpl = null; P.err = ""; } });
   window.ICCPki = { load, itemTab, enabled };
 })();

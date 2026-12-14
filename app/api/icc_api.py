@@ -1460,11 +1460,12 @@ def _radius_write(sess, name, head, data, what):
 
 
 def radius_save(sess, b):
-    """b: {section: defaults|nasClients|profiles|policySets, value}"""
+    """b: {section: defaults|nasClients|profiles|policySets, value}, or {sections: {<section>: value, …}} to save several
+    in one commit (the RADIUS policy page's one Save)"""
     if not icc_pki.can_manage(sess["u"]):
         raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can change RADIUS policy.")
-    sec = str(b.get("section") or "")
-    if sec not in ("defaults", "nasClients", "profiles", "policySets"):
+    secs = b.get("sections") if isinstance(b.get("sections"), dict) else {str(b.get("section") or ""): b.get("value")}
+    if not secs or any(k not in ("defaults", "nasClients", "profiles", "policySets") for k in secs):
         raise ValueError("section")
     for attempt in (1, 2):
         new_psk = {}
@@ -1474,19 +1475,13 @@ def radius_save(sess, b):
             raw = raw if isinstance(raw, dict) else {}
             cur = icc_radius.normalize(raw)
             devs = radius_devices()
-            if sec == "profiles":
-                items = b.get("value")
-                val = icc_radius.validate_profiles(items)
-                ids = {p["id"] for p in val} | set(icc_radius.pol.BUILTIN_PROFILES)
-                used = sorted({f"{s['name']} › {r['name']}" for s in cur["policySets"] for r in s["rules"] if r["profile"] not in ids}
-                              | {f"{s['name']} › default" for s in cur["policySets"] if s["default"] not in ids})
-                if used:
-                    raise ValueError(f"A removed profile is still the result of {', '.join(used[:4])}. Change those rules first.")
-                pinned = sorted(k for k, v in radius_devcfg()["devices"].items() if v.get("profile") and v["profile"] not in ids)
-                if pinned:
-                    raise ValueError(f"A removed profile is still pinned on {', '.join(pinned[:5])} (RADIUS tab). Change those first.")
+            out, what = {}, []
+            profiles = cur["profiles"]
+            if "profiles" in secs:
+                items = secs["profiles"]
+                profiles = out["profiles"] = icc_radius.validate_profiles(items)
                 have = icc_radius.psk_load()
-                for p, q in zip(items, val):
+                for p, q in zip(items, profiles):
                     v = str(p.get("pskValue") or "") if isinstance(p, dict) else ""
                     if q.get("psk") and v:
                         new_psk[q["id"]] = v
@@ -1495,28 +1490,38 @@ def radius_save(sess, b):
                 for k, v in new_psk.items():
                     if not icc_radius.PSK_RE.fullmatch(v):
                         raise ValueError(f"Profile {k}: a PSK is 8 to 63 printable characters (or 64 hex digits).")
-                raw["policySets"] = cur["policySets"]
-                what = f"saved {len(val)} authorization profile(s)" + (f", new PSK for {', '.join(sorted(new_psk))}" if new_psk else "")
-            elif sec == "policySets":
-                val = icc_radius.validate_policy_sets(b.get("value"), set(devs), set(icc_radius.all_profiles(cur)))
-                raw["profiles"] = cur["profiles"]
-                what = f"saved {len(val)} policy set(s) with {sum(len(x['rules']) for x in val)} rule(s)"
-            elif sec == "nasClients":
-                val = icc_radius.validate_nas(b.get("value"), inventory()["nodes"])
-                what = f"saved {len(val)} NAS client(s): {', '.join(n['device'] for n in val[:8]) or 'none'}"
-            else:
-                v = b.get("value") if isinstance(b.get("value"), dict) else {}
-                val = icc_radius.normalize({"defaults": v})["defaults"]
-                what = f"defaults: stale CRL {val['staleCrl']}"
+                what.append(f"saved {len(profiles)} authorization profile(s)" + (f", new PSK for {', '.join(sorted(new_psk))}" if new_psk else ""))
+            pids = set(icc_radius.all_profiles({"profiles": profiles}))
+            sets = cur["policySets"]
+            if "policySets" in secs:
+                sets = out["policySets"] = icc_radius.validate_policy_sets(secs["policySets"], set(devs), pids)
+                what.append(f"saved {len(sets)} policy set(s) with {sum(len(x['rules']) for x in sets)} rule(s)")
+            if "profiles" in secs:  # a profile that goes away must not be in use (by the policy sets as saved now)
+                used = sorted({f"{s['name']} › {r['name']}" for s in sets for r in s["rules"] if r["profile"] not in pids}
+                              | {f"{s['name']} › default" for s in sets if s["default"] not in pids})
+                if used:
+                    raise ValueError(f"A removed profile is still the result of {', '.join(used[:4])}. Change those rules first.")
+                pinned = sorted(k for k, v in radius_devcfg()["devices"].items() if v.get("profile") and v["profile"] not in pids)
+                if pinned:
+                    raise ValueError(f"A removed profile is still pinned on {', '.join(pinned[:5])} (RADIUS tab). Change those first.")
+            if "nasClients" in secs:
+                out["nasClients"] = icc_radius.validate_nas(secs["nasClients"], inventory()["nodes"])
+                what.append(f"saved {len(out['nasClients'])} NAS client(s): {', '.join(n['device'] for n in out['nasClients'][:8]) or 'none'}")
+            if "defaults" in secs:
+                v = secs["defaults"] if isinstance(secs["defaults"], dict) else {}
+                out["defaults"] = icc_radius.normalize({"defaults": v})["defaults"]
+                what.append(f"defaults: stale CRL {out['defaults']['staleCrl']}")
+            if "profiles" in secs or "policySets" in secs:  # the other one in its normalized form (migrates `policies:`)
+                raw["profiles"], raw["policySets"] = cur["profiles"], cur["policySets"]
             raw.setdefault("profiles", cur["profiles"])
             raw.setdefault("policySets", cur["policySets"])
-            raw[sec] = val
+            raw.update(out)
             raw = radius_ordered(raw)
             os.makedirs(os.path.dirname(fp("radius.yaml")) or ".", exist_ok=True)
-            if _radius_write(sess, "radius.yaml", icc_radius.HEAD, raw, what):
-                if sec == "profiles":
-                    icc_radius.psk_set(new_psk, {p["id"] for p in val if p.get("psk")})
-                log("radius", sec, "by", sess["u"])
+            if _radius_write(sess, "radius.yaml", icc_radius.HEAD, raw, "; ".join(what)):
+                if "profiles" in secs:
+                    icc_radius.psk_set(new_psk, {p["id"] for p in profiles if p.get("psk")})
+                log("radius", ", ".join(secs), "by", sess["u"])
                 return radius_view(sess)
     raise RuntimeError("Git push failed twice, try again.")
 
@@ -1696,6 +1701,48 @@ def endpoint_create(sess, b):
     raise RuntimeError("Git push failed twice, try again.")
 
 
+def _endpoint_apply(raw, ep, b):
+    """apply an edit (name, owner, system, MAC address, identity group; each optional) to endpoint ep of raw
+    -> list of what changed"""
+    eid, ch = ep["id"], []
+    if "name" in b:
+        name = re.sub(r"[\x00-\x1f]", "", str(b.get("name") or "")).strip()[:80]
+        if not name:
+            raise ValueError(f"{eid}: the name cannot be empty.")
+        if name != ep.get("name"):
+            ep["name"] = name
+            ch.append("name")
+    if "owner" in b:
+        owner = re.sub(r"[\x00-\x1f]", "", str(b.get("owner") or "")).strip()[:80]
+        if owner != (ep.get("owner") or ""):
+            ep["owner"] = owner
+            ch.append("owner")
+    if "platform" in b and b.get("platform") != ep.get("platform"):
+        if b.get("platform") not in icc_onboard.PLATFORMS:
+            raise ValueError("platform")
+        ep["platform"] = b["platform"]
+        ch.append("system")
+    if "mac" in b:
+        mac = icc_onboard.validate_mac(b.get("mac"), _ep_macs(raw), own=eid)
+        if mac != icc_radius.pol.norm_mac(ep.get("mac")):
+            if mac:
+                ep["mac"] = mac
+            else:
+                ep.pop("mac", None)
+            ch.append(f"MAC {mac or 'removed'}")
+    if "group" in b:
+        group = str(b.get("group") or "")
+        if group and group not in {g["id"] for g in _safe_groups(raw.get("groups"))}:
+            raise ValueError("Pick an existing identity group.")
+        if group != (ep.get("group") or ""):
+            if group:
+                ep["group"] = group
+            else:
+                ep.pop("group", None)
+            ch.append(f"group {group or 'none'}")
+    return ch
+
+
 def endpoint_update(sess, b):
     """edit an endpoint: name, owner, MAC address, identity group, system"""
     _manage_guard(sess)
@@ -1707,46 +1754,73 @@ def endpoint_update(sess, b):
             ep = next((e for e in raw["endpoints"] if e["id"] == eid), None)
             if not ep:
                 raise LookupError("No such endpoint.")
-            ch = []
-            if "name" in b:
-                name = re.sub(r"[\x00-\x1f]", "", str(b.get("name") or "")).strip()[:80]
-                if not name:
-                    raise ValueError("The name cannot be empty.")
-                if name != ep.get("name"):
-                    ep["name"] = name
-                    ch.append("name")
-            if "owner" in b:
-                owner = re.sub(r"[\x00-\x1f]", "", str(b.get("owner") or "")).strip()[:80]
-                if owner != (ep.get("owner") or ""):
-                    ep["owner"] = owner
-                    ch.append("owner")
-            if "platform" in b and b.get("platform") != ep.get("platform"):
-                if b.get("platform") not in icc_onboard.PLATFORMS:
-                    raise ValueError("platform")
-                ep["platform"] = b["platform"]
-                ch.append("system")
-            if "mac" in b:
-                mac = icc_onboard.validate_mac(b.get("mac"), _ep_macs(raw), own=eid)
-                if mac != icc_radius.pol.norm_mac(ep.get("mac")):
-                    if mac:
-                        ep["mac"] = mac
-                    else:
-                        ep.pop("mac", None)
-                    ch.append(f"MAC {mac or 'removed'}")
-            if "group" in b:
-                group = str(b.get("group") or "")
-                if group and group not in {g["id"] for g in _safe_groups(raw.get("groups"))}:
-                    raise ValueError("Pick an existing identity group.")
-                if group != (ep.get("group") or ""):
-                    if group:
-                        ep["group"] = group
-                    else:
-                        ep.pop("group", None)
-                    ch.append(f"group {group or 'none'}")
+            ch = _endpoint_apply(raw, ep, b)
             if not ch:
                 return {"view": endpoints_view(sess)}
             if _endpoints_write(sess, raw, f"{eid}: {', '.join(ch)}"):
                 return {"view": endpoints_view(sess)}
+    raise RuntimeError("Git push failed twice, try again.")
+
+
+def endpoints_save(sess, b):
+    """the one Save of the Endpoints page: identity group tree, group assignments, endpoint edits and the onboarding
+    settings, all in one commit. b: {groups?, assign?: {id: group}, edits?: {id: {name, owner, mac, platform}},
+    settings?}; a missing key leaves that part as it is, assign only touches the endpoints it names."""
+    _manage_guard(sess)
+    groups = groups_norm(b.get("groups")) if b.get("groups") is not None else None
+    settings = icc_onboard.validate_settings(b.get("settings")) if b.get("settings") is not None else None
+    assign = b.get("assign") if isinstance(b.get("assign"), dict) else {}
+    edits = b.get("edits") if isinstance(b.get("edits"), dict) else {}
+    for attempt in (1, 2):
+        with git_lock:
+            repo_sync(force=True)
+            raw = _endpoints_raw()
+            by_id = {e["id"]: e for e in raw["endpoints"]}
+            what, extra = [], []
+            if groups is not None and groups != _safe_groups(raw.get("groups")):
+                raw["groups"] = groups
+                what.append(f"{len(groups)} identity group(s)")
+            gids = {g["id"] for g in _safe_groups(raw.get("groups"))}
+            moved = 0
+            for e in raw["endpoints"]:
+                if e["id"] in assign:
+                    g = str(assign[e["id"]] or "").strip()
+                    if g and g not in gids:
+                        raise ValueError(f"{e['id']}: pick an existing identity group.")
+                    if g != (e.get("group") or ""):
+                        moved += 1
+                        if g:
+                            e["group"] = g
+                        else:
+                            e.pop("group", None)
+                elif e.get("group") and e["group"] not in gids:  # its group was deleted
+                    e.pop("group", None)
+                    moved += 1
+            if moved:
+                what.append(f"{moved} group assignment(s)")
+            for eid, ed in edits.items():
+                ep = by_id.get(str(eid))
+                if not ep:
+                    raise LookupError(f"No endpoint {eid}.")
+                if not isinstance(ed, dict):
+                    raise ValueError("edits")
+                ch = _endpoint_apply(raw, ep, {k: v for k, v in ed.items() if k in ("name", "owner", "mac", "platform", "group")})
+                if ch:
+                    what.append(f"{eid}: {', '.join(ch)}")
+            if settings is not None:
+                rad = load_yaml("radius.yaml")
+                rad = rad if isinstance(rad, dict) else {}
+                if onboard_cfg() != settings:
+                    rad["onboarding"] = settings
+                    os.makedirs(os.path.dirname(fp("radius.yaml")) or ".", exist_ok=True)
+                    with open(fp("radius.yaml"), "w", encoding="utf-8") as fh:
+                        fh.write(icc_radius.HEAD + yaml.safe_dump(radius_ordered(rad), sort_keys=False, allow_unicode=True, width=200))
+                    extra.append(rp("radius.yaml"))
+                    what.append(f"onboarding: SSID {settings['ssid'] or '(none)'}, wired {'on' if settings['wired'] else 'off'}, links {settings['linkDays']} d")
+            if not what:
+                return endpoints_view(sess)
+            if _endpoints_write(sess, raw, "; ".join(what), extra):
+                return endpoints_view(sess)
     raise RuntimeError("Git push failed twice, try again.")
 
 
@@ -3326,12 +3400,12 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, edit_access(s, b))
                 except ValueError as ex:
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
-            me = re.fullmatch(r"/papi/endpoints/(create|update|link|delete|settings|groups)", p)
+            me = re.fullmatch(r"/papi/endpoints/(create|update|link|delete|settings|groups|save)", p)
             if me:
                 if not icc_pki.enabled():
                     return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
                 fn = {"create": endpoint_create, "update": endpoint_update, "link": endpoint_link, "delete": endpoint_delete, "settings": onboard_settings_save,
-                      "groups": endpoint_groups_save}[me.group(1)]
+                      "groups": endpoint_groups_save, "save": endpoints_save}[me.group(1)]
                 try:
                     return self.send(200, fn(s, b))
                 except PermissionError as ex:
