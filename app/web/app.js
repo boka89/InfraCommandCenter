@@ -62,6 +62,8 @@ const ICON_PATHS = {
   doing: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 4v16 M12 4a8 8 0 0 1 0 16",
   waiting: "M9 5v14 M15 5v14",
   done: "M5 12.5l4.5 4.5L19 7",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  eyeoff: "M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.8 M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 4.4-1 M9.9 9.9a3 3 0 0 0 4.2 4.2",
 };
 const icon = (n, cls = "") => `<svg class="ic-svg ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_PATHS[n] || ""}"/></svg>`;
 /* ---- incident priority (network-operations style) ----
@@ -735,7 +737,7 @@ PAGES.activity = (p) => (window.activityPage ? window.activityPage(p) : "");
 PAGES.endpoints = (p) => (window.endpointsPage ? window.endpointsPage(p) : "");
 /* the other Policy pages are defined in files that load after app.js: delegate at render time, the group
    wrapper below captures PAGES[r] at load and would otherwise freeze on undefined */
-PAGES.netdev = () => (window.netdevPage ? window.netdevPage() : "");
+PAGES.netdev = (p) => (window.netdevPage ? window.netdevPage(p) : "");
 for (const v of ["rules", "nas", "log", "ca", "certs"]) PAGES[v] = (p, _v = v) => (window.policyPage ? window.policyPage(_v) : "");
 /* menu groups: Overview = overview/alarms, Design = sites/config, Inventory = what exists + how it is doing (devices, services,
    kubernetes, topology, networks, dashboards; one page per item at #/item), Changelog = changes/admin activity */
@@ -854,6 +856,50 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawer();
   if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { const q = $("#q"); if (q) { e.preventDefault(); q.focus(); } }
 });
+/* ---------------- secrets: masked until the eye next to them is pressed ----------------
+ * ICCSecret.input({ key, attrs, value, placeholder, fetch }) renders a password field with an eye button; ICCSecret.text
+ * shows a stored secret as dots with the same eye. key names the secret across re-renders (shown or hidden).
+ * fetch: the secret is only on the server; the first press asks ICCSecret.fetchers[fetch](key) for it (an API call
+ * that is logged on the server) and keeps it in memory while shown. A re-render keeps a shown secret shown. */
+window.ICCSecret = (() => {
+  const shown = new Map(); // key -> value fetched from the server ("" when the field's own value is shown)
+  const fetchers = {};
+  const eye = (key, on, fetch) => `<button type="button" class="eye${on ? " on" : ""}" data-eye="${esc(key)}"${fetch ? ` data-eye-fetch="${esc(fetch)}"` : ""}
+    title="${on ? "Hide" : "Show"}" aria-label="${on ? "Hide" : "Show"} the secret" aria-pressed="${on}">${icon(on ? "eyeoff" : "eye")}</button>`;
+  return {
+    fetchers, shown,
+    isShown: (key) => shown.has(key),
+    value: (key) => shown.get(key) || "",
+    hide: (key) => shown.delete(key),
+    input({ key, attrs = "", value = "", placeholder = "", fetch = "", disabled = false }) {
+      const on = shown.has(key), v = value || (on ? shown.get(key) : "");
+      return `<span class="secret-in"><input type="${on ? "text" : "password"}" autocomplete="new-password" spellcheck="false" ${attrs}
+        value="${esc(v)}" placeholder="${esc(placeholder)}" ${disabled ? "disabled" : ""}>${disabled ? "" : eye(key, on, !value && fetch)}</span>`;
+    },
+    text({ key, value = "", fetch = "", none = "—" }) {
+      const on = shown.has(key), v = value || shown.get(key) || "";
+      if (!v && !fetch) return `<span class="faint">${esc(none)}</span>`;
+      return `<span class="secret-tx"><span class="mono">${on ? esc(v) : "••••••••"}</span>${eye(key, on, !value && fetch)}</span>`;
+    },
+  };
+})();
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-eye]"); if (!b) return;
+  e.preventDefault();
+  const key = b.dataset.eye, inp = b.parentElement.querySelector("input");
+  const F = inp && inp.value ? null : ICCSecret.fetchers[b.dataset.eyeFetch]; // something typed: show that, fetch nothing
+  if (ICCSecret.shown.has(key)) ICCSecret.shown.delete(key);
+  else if (F) { b.disabled = true; try { ICCSecret.shown.set(key, await F(key)); } catch (ex) { b.title = ex.message; b.disabled = false; return; } }
+  else ICCSecret.shown.set(key, "");
+  if (inp && !F) { // the field's own value: flip it in place, no re-render (keeps the caret and what was typed)
+    const on = ICCSecret.shown.has(key); inp.type = on ? "text" : "password";
+    b.classList.toggle("on", on); b.title = on ? "Hide" : "Show"; b.setAttribute("aria-pressed", on); b.innerHTML = icon(on ? "eyeoff" : "eye");
+    return;
+  }
+  render(true);
+});
+window.addEventListener("hashchange", () => ICCSecret.shown.clear()); // a shown secret does not outlive the page
+
 /* ---------------- one Save button per page + the unsaved-changes guard ----------------
  * Every page that edits configuration registers an editor here. The editor keeps its pending changes in memory and
  * commits all of them with one Save (one Git commit); the page itself has no Save button of its own. The Save button

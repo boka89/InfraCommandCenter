@@ -5,7 +5,8 @@ Wanted state lives in the config repository:
   radius.yaml          defaults, NAS clients, authorization profiles, ordered policy sets with their rules (Policy > RADIUS policy)
   radius-devices.yaml  per inventory id: enabled, pinned profile, VLAN override (RADIUS tab on the item page)
   endpoints.yaml       endpoints (BYOD) outside inventory.yaml, read here; written by Inventory > Endpoints (icc_onboard.py)
-NAS shared secrets are never in Git: radius.yaml names a key of the Kubernetes Secret / .env file the agents mount.
+NAS shared secrets are never in Git: typed in ICC they are kept in /data/radius-nas-secrets.json (mode 0600) and reach the
+agents only inside the token-protected bundle; otherwise radius.yaml names a key of the Kubernetes Secret / .env file the agents mount.
 Identity PSKs (iPSK) are never in Git either: radius.yaml marks a profile `psk: true`, the PSK itself is in
 /data/radius-psk.json (mode 0600) and travels to the agents only inside the token-protected bundle.
 
@@ -340,6 +341,51 @@ def psk_set(updates, keep):
     return cur
 
 
+# ------------------------------------------------------------------ NAS shared secrets (data volume, never Git)
+NAS_SECRET_RE = re.compile(r"[\x20-\x7e]{6,128}")
+
+
+def _nas_file():
+    return os.path.join(DATA, "radius-nas-secrets.json")
+
+
+def nas_secrets_load():
+    """{device id: shared secret} typed on Policy > Network devices; the agents get them inside the bundle"""
+    try:
+        with open(_nas_file(), encoding="utf-8") as f:
+            d = json.load(f)
+        return {str(k): str(v) for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def nas_secret_check(dev, v):
+    if not NAS_SECRET_RE.fullmatch(v) or v != v.strip():
+        raise ValueError(f"{dev}: a shared secret is 6 to 128 printable characters, no spaces at either end.")
+
+
+def nas_secrets_set(updates, keep):
+    """updates: {device: secret}; keep: devices that may keep a secret (the NAS clients; others are dropped)"""
+    for k, v in updates.items():
+        nas_secret_check(k, v)
+    with _lock:
+        cur = {k: v for k, v in nas_secrets_load().items() if k in keep}
+        cur.update(updates)
+        os.makedirs(DATA, exist_ok=True)
+        fd = os.open(_nas_file() + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(cur, fh)
+        os.replace(_nas_file() + ".tmp", _nas_file())
+    return cur
+
+
+def nas_secrets_mtime():
+    try:
+        return os.path.getmtime(_nas_file())
+    except OSError:
+        return 0
+
+
 def psk_mtime():
     try:
         return os.path.getmtime(_psk_file())
@@ -348,7 +394,8 @@ def psk_mtime():
 
 
 # ------------------------------------------------------------------ bundle (what the agents pull)
-def build_bundle(cfg, devcfg, devices, records, crl, ca_pems, netmap=None, renew=None, egroups=None, ngroups=None, psk=None):
+def build_bundle(cfg, devcfg, devices, records, crl, ca_pems, netmap=None, renew=None, egroups=None, ngroups=None, psk=None,
+                 nas_secrets=None):
     """netmap: {id: {group, role, name}} from netgroups.yaml; egroups / ngroups: the endpoint identity group tree and
     the network device group tree (flat [{id, parent}]); psk: {profile id: PSK} from the data volume;
     renew: agent names ICC asked to re-key their server certificate"""
@@ -379,7 +426,10 @@ def build_bundle(cfg, devcfg, devices, records, crl, ca_pems, netmap=None, renew
     nas = []
     for n in cfg["nasClients"]:
         g = ((netmap or {}).get(n["device"]) or {}).get("group") or ""
-        nas.append(dict(n, name=(devices.get(n["device"]) or {}).get("name") or n["device"], groups=group_chain(ngroups, g)))
+        row = dict(n, name=(devices.get(n["device"]) or {}).get("name") or n["device"], groups=group_chain(ngroups, g))
+        if (nas_secrets or {}).get(n["device"]):
+            row["sharedSecret"] = nas_secrets[n["device"]]  # typed in ICC; else the agent reads the key `secret` from its mounted Secret
+        nas.append(row)
     pids = {p["id"] for p in cfg["profiles"] if p.get("psk")}
     body = {"version": 1, "schema": 2, "serverName": SERVER_NAME, "defaults": cfg["defaults"],
             "serverRenew": sorted(renew or []), "nas": nas,

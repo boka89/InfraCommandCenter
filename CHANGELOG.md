@@ -2,6 +2,22 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.6.1-beta] — 2026-12-14
+
+### Changed
+- **Policy › Endpoints** lists the endpoints only, full width, with a search and an identity group filter (or "Without a group"). One **Edit** per row opens name, owner, MAC, group and system, with New link, Cancel link and Remove; **Add endpoint** opens the add form. The onboarding settings stay below the list.
+- **Endpoint groups** has its own button on the Endpoints page (`#/endpoints?v=groups`): the group tree on the left, the selected group on the right with its name, parent, subgroups and members (add a member, take one out, delete the group with a confirmation), and an overview of all groups and of the endpoints without a group. New group puts the cursor in the name field. Switching between Endpoints and Endpoint groups keeps unsaved changes; one Save commits both.
+- **Policy › Network devices** works the same way: the device list (group, role, address, RADIUS shared secret, one Edit per row for the overrides, the group and the NAS settings) and a **Network device groups** button (`#/netdev?v=groups`) with the same group editor.
+- Both pages fit phones: the group editor becomes one column and the lists keep the columns that identify a row.
+
+### Added
+- **NAS shared secrets in ICC.** Policy › Network devices › Edit: tick *NAS client*, set the address its requests come from and type the shared secret. It is kept on ICC's data volume (`/data/radius-nas-secrets.json`, 0600), never in Git, and reaches the RADIUS agents only in their token-protected bundle. The Kubernetes Secret / `.env` files keep working for NAS clients without one. `POST /papi/netgroups/secret` shows a stored secret to PKI administrators (logged).
+- **Secrets are masked everywhere, with an eye button to show them:** NAS shared secrets (list, edit form, a device's RADIUS tab), identity PSKs on Authorization Profiles, and the `.p12` password when generating a key. A stored secret is fetched from the server only when the eye is pressed.
+- **RADIUS servers** (Policy › RADIUS policy) names the NAS devices a server has no shared secret for, on which servers, with a "Set the shared secret" link that opens that device's Edit row, instead of only "N without secret".
+
+### Fixed
+- The RADIUS policy pages no longer send the NAS secret key names to the browser (a secret typed into the old key-name field showed in plain text). If you did that, see [upgrading.md](docs/upgrading.md).
+
 ## [0.6.0-beta] — 2026-12-14
 
 ### Added
