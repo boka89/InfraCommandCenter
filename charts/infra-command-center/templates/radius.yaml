@@ -170,6 +170,9 @@ kind: Service
 metadata:
   name: {{ $full }}-radius-{{ $i }}
   labels: {{- include "icc.labels" $ | nindent 4 }}
+    # ServiceLB (K3s): schedule this listener only on nodes labelled with this pool, so two
+    # RADIUS replicas can share UDP 1812/1813 without their svclb pods fighting over host ports
+    svccontroller.k3s.cattle.io/lbpool: {{ $full }}-radius-{{ $i }}
   {{- with $r.service.annotations }}
   annotations: {{- toYaml . | nindent 4 }}
   {{- end }}

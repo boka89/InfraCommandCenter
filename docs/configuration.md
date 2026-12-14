@@ -75,6 +75,16 @@ See [radius-pki.md](radius-pki.md). Without `ICC_PKI_URL` the Policy menu and th
 | `ICC_PKI_ADMINS` | Comma-separated sign-in names allowed to issue and revoke. Empty (default): everyone who can sign in |
 | `ICC_PKI_CRL_REFRESH_S` | `1800` (default): how often ICC fetches the CRL and CA certificates from step-ca (also right after every revocation) |
 
+### Onboarding (endpoints, BYOD)
+
+Works with the PKI alone; SCEP is optional ([radius-pki.md](radius-pki.md#onboarding-endpoints-byod-no-mdm)). Settings such as the SSID are on the Endpoints page (`radius.yaml` › `onboarding`).
+
+| Variable | Meaning |
+|---|---|
+| `ICC_PKI_SCEP_PROVISIONER` | SCEP provisioner in `ca.json` (e.g. `icc-scep`). With `ICC_ONBOARD_WEBHOOK_HOST`, Apple profiles use SCEP and nginx publishes `/scep/<name>` |
+| `ICC_ONBOARD_WEBHOOK_HOST` | Name step-ca reaches ICC's webhook listener on (Helm: `<release>-sd.<namespace>.svc.cluster.local`, Compose: `icc`); goes into its certificate |
+| `ICC_ONBOARD_WEBHOOK_PORT`, `ICC_ONBOARD_WEBHOOK_BIND` | `8444`, `0.0.0.0` (defaults). Keep the port cluster-internal |
+
 ### RADIUS
 
 ICC side (the Helm chart sets these when `radius.enabled`):
@@ -84,7 +94,7 @@ ICC side (the Helm chart sets these when `radius.enabled`):
 | `ICC_RADIUS_AGENT_TOKEN`, `ICC_RADIUS_AGENT_TOKEN_FILE` | Shared token of ICC and the RADIUS agents (bundle, login events, server certificates). Without it the internal `/sd/radius/*` endpoints answer 503 |
 | `ICC_RADIUS_SERVER_NAME` | Name in the RADIUS servers' certificate (clients pin it), e.g. `radius.example.com` |
 | `ICC_RADIUS_SERVER_CERT_DAYS` | `90` (default): validity of the RADIUS server certificates; agents renew at 2/3 |
-| `ICC_RADIUS_FILE`, `ICC_RADIUS_DEVICES_FILE`, `ICC_ENDPOINTS_FILE` | Repo-relative paths if `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml` live elsewhere |
+| `ICC_RADIUS_FILE`, `ICC_RADIUS_DEVICES_FILE`, `ICC_ENDPOINTS_FILE`, `ICC_NETGROUPS_FILE`, `ICC_CERT_TEMPLATES_FILE` | Repo-relative paths if `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml`, `netgroups.yaml`, `cert-templates.yaml` live elsewhere |
 
 Agent side (`python3 /app/api/icc_radius_agent.py`, the sidecar of each FreeRADIUS pod):
 

@@ -20,9 +20,9 @@ jobs:
       - name: Python dependencies
         run: pip install pyyaml==6.0.2 ldap3==2.9.1 markdown==3.11.3 pymdown-extensions==13.1.2
       - name: Python syntax
-        run: python -m py_compile app/api/icc_api.py app/api/icc_docs.py app/api/icc_pki.py app/api/icc_radius.py app/api/icc_radius_policy.py app/api/icc_radius_agent.py docker/render_nginx.py tests/*.py
+        run: python -m py_compile app/api/icc_api.py app/api/icc_docs.py app/api/icc_pki.py app/api/icc_onboard.py app/api/icc_radius.py app/api/icc_radius_policy.py app/api/icc_radius_agent.py docker/render_nginx.py tests/*.py
       - name: JavaScript syntax
-        run: for f in app/web/*.js; do node --check "$f"; done
+        run: for f in app/web/*.js app/web/onboard/*.js; do node --check "$f"; done
       - name: API smoke test (local sign-in, OIDC with a mock IdP, planner, settings, activity)
         run: python tests/smoke_test.py
       - name: Run follow test
@@ -33,16 +33,30 @@ jobs:
         run: python tests/access_sync_test.py
       - name: PKI test (fake step-ca, issue, keygen, revoke, CRL)
         run: python tests/pki_test.py
-      - name: RADIUS test (policy, API, bundle, agent, EAP-TLS through FreeRADIUS with eapol_test)
+      - name: Policy groups test (endpoint and network device groups, signing templates)
+        run: python tests/policy_groups_test.py
+      - name: RADIUS test (policy sets, API, bundle, agent; EAP-TLS, MAB and iPSK through FreeRADIUS with eapol_test / radclient)
         run: |
-          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q freeradius freeradius-rest eapoltest
+          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q freeradius freeradius-rest freeradius-utils eapoltest
           sudo systemctl stop freeradius || true
           ICC_RADIUS_TEST_REQUIRE=1 python tests/radius_test.py
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.24", cache: false}
+      - name: Onboarding test (endpoints, links, Apple/Windows/Android deliverables; real step-ca + SCEP enrollment)
+        run: |
+          mkdir -p "$HOME/bin" && cd "$HOME/bin"
+          curl -sfL https://github.com/smallstep/certificates/releases/download/v0.30.2/step-ca_linux_0.30.2_amd64.tar.gz | tar xz step-ca
+          curl -sfL https://github.com/smallstep/cli/releases/download/v0.31.0/step_linux_0.31.0_amd64.tar.gz | tar xz --strip-components=2 --wildcards '*/bin/step'
+          GOBIN="$HOME/bin" go install github.com/micromdm/scep/v2/cmd/scepclient@v2.3.0
+          cd "$GITHUB_WORKSPACE" && PATH="$HOME/bin:$PATH" ICC_ONBOARD_TEST_REQUIRE=1 python tests/onboard_test.py
       - name: PKI init script and FreeRADIUS wrapper syntax
         run: bash -n scripts/icc_pki_init.sh && sh -n charts/infra-command-center/files/radius/run.sh
       - name: nginx config renders
         run: |
           ICC_METRICS_URL=http://vm:8428 ICC_DOCS_URL=https://docs.example.com ICC_GRAFANA_URL=https://grafana.example.com python docker/render_nginx.py
+          docker run --rm -v /tmp/nginx:/tmp/nginx nginx:1.27-alpine nginx -t -c /tmp/nginx/nginx.conf
+          ICC_PKI_URL=https://localhost:9000 ICC_PKI_SCEP_PROVISIONER=icc-scep ICC_PKI_ROOT_FILE=/etc/ssl/cert.pem python docker/render_nginx.py
+          grep -q 'location ~ ^/scep/icc' /tmp/nginx/nginx.conf
           docker run --rm -v /tmp/nginx:/tmp/nginx nginx:1.27-alpine nginx -t -c /tmp/nginx/nginx.conf
       - name: Container image works (build, run, sign in, read inventory)
         run: |
@@ -63,6 +77,8 @@ jobs:
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b | grep -q 'name: t-icc-ca'
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b \
             --set radius.enabled=true --set radius.nasSecret=n --set publicUrl=https://icc.example.com | grep -q 'name: t-icc-radius-1'
+          helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b \
+            --set onboarding.scep=true | grep -q 'ICC_ONBOARD_WEBHOOK_HOST, value: "t-icc-sd.default.svc.cluster.local"'
           helm template t charts/infra-command-center --set ingress.enabled=true --set ingress.host=icc.example.com \
             --set monitoring.grafana.enabled=true --set "monitoring.grafana.dashboards.gnetIds={1860}" \
             --set monitoring.victoriametrics.kubernetes.enabled=true | grep -q 'GF_SERVER_ROOT_URL, value: "https://icc.example.com/grafana/"'

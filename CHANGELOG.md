@@ -20,6 +20,21 @@ All notable changes to ICC. The format follows [Keep a Changelog](https://keepac
   - Wanted state in the config repository: `radius.yaml`, `radius-devices.yaml` (one commit + changelog line per save). `endpoints.yaml` (endpoints outside the inventory) is read for RADIUS and certificates.
   - The CA template issues `serverAuth` certificates when ICC asks for a RADIUS server certificate (re-run `scripts/icc_pki_init.sh` or update the template in `ca.json`).
   - Test: `tests/radius_test.py` (CI): policy unit tests, the API and bundle, the agent, and real EAP-TLS logins through FreeRADIUS with `eapol_test`.
+- **Self-service onboarding of endpoints (milestone 3, in development):** BYOD phones, tablets and laptops without an MDM ([docs/radius-pki.md](docs/radius-pki.md#onboarding-endpoints-byod-no-mdm)).
+  - **Inventory › Endpoints**: add an endpoint (name, owner, system) and get a one-time link with a QR code; new link, cancel link, remove (revokes its certificates); onboarding settings (SSID, hidden, wired 802.1X, link and certificate validity, a note for owners). Endpoints open on the item page with their certificates and RADIUS settings.
+  - Public page `/onboard/` (no sign-in, the link is the credential): iPhone/iPad/Mac get a configuration profile (CA, SCEP or PKCS#12, Wi-Fi, wired on Mac), Windows a PowerShell script (TPM key, machine certificate, WLAN/LAN profiles for machine authentication), Android and Linux a PKCS#12 with a one-time password and the exact Wi-Fi values.
+  - Machine certificates (CN = endpoint id, `urn:icc:device:<id>`); re-enrolling revokes the older certificate (`superseded`). `endpoints.yaml` is now written by ICC; link tokens and SCEP challenges stay hashed on `/data/onboard.json`.
+  - SCEP: `scripts/icc_pki_init.sh --webhook-url` (or `--add-scep` for an existing `ca.json`) adds the `icc-scep` provisioner whose webhooks call ICC's internal HTTPS listener (port 8444) to check the challenge and record the certificate; the certificate's name comes from ICC, not the device. Helm `onboarding.scep`, nginx `/scep/icc-scep`.
+  - Test: `tests/onboard_test.py` (CI), including a real step-ca + SCEP enrollment with `scepclient`.
+
+- **MAB, iPSK and a Cisco ISE-style RADIUS policy** ([docs/radius-pki.md](docs/radius-pki.md#the-policy-model-like-cisco-ise)).
+  - **Policy › RADIUS policy**: Policy Sets (conditions, allowed protocols EAP-TLS / MAB, unknown-MAC handling, hits) with an Authentication and an Authorization Policy each; Authorization Profiles (ACCESS_ACCEPT/REJECT, VLAN, ACL, reauthentication timer, identity PSK, the RADIUS attributes they send); RADIUS servers. Conditions on endpoint identity groups, network device groups (parents included), method, SSID, NAS, site, device type. The tester does EAP-TLS and MAB.
+  - **MAB**: FreeRADIUS accepts a MAC as user name and password (PAP or CHAP) and the agent checks it against the `Calling-Station-Id` and the endpoints.
+  - **iPSK**: a profile's PSK goes back as `Cisco-AVPair psk-mode=ascii / psk=…`, `Aruba-MPSK-Passphrase` and `Tunnel-Password`. PSKs stay on `/data/radius-psk.json` (0600), never in Git.
+  - **Policy › Endpoints**: add an endpoint by MAC address only (no onboarding), edit endpoints (name, owner, MAC, identity group, system), "Identity Groups" tree, MAC column; new system "Printer / camera / IoT".
+  - `radius.yaml` with the older flat `policies:` list keeps working (read as a Default policy set, EAP-TLS only); device pins become profile pins.
+  - Fixed: Discard on the Endpoints group bar did nothing; the save bar of the group trees appears as soon as something changes; the CRL "Next update" row.
+  - Tests: `tests/radius_test.py` covers policy sets, MAB (PAP, CHAP) and iPSK through FreeRADIUS with `radclient`; `tests/policy_groups_test.py` now runs in CI.
 
 ## [0.5.2-beta] — 2026-12-12
 

@@ -38,6 +38,9 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
             - {name: sd, containerPort: 8081}
+            {{- if and .Values.pki.enabled .Values.onboarding.scep }}
+            - {name: webhook, containerPort: 8444}
+            {{- end }}
           env:
             - {name: ICC_PUBLIC_URL, value: {{ .Values.publicUrl | quote }}}
             - {name: ICC_CONFIG_REPO, value: {{ .Values.config.repo | quote }}}
@@ -118,6 +121,11 @@ spec:
             - {name: ICC_PKI_PROVISIONER_KEY_FILE, value: /etc/icc/pki-provisioner/provisioner.key}
             - {name: ICC_PKI_CERT_DAYS, value: {{ .Values.pki.certDays | quote }}}
             - {name: ICC_PKI_ADMINS, value: {{ join "," .Values.pki.admins | quote }}}
+            {{- if .Values.onboarding.scep }}
+            - {name: ICC_PKI_SCEP_PROVISIONER, value: {{ .Values.onboarding.scepProvisioner | quote }}}
+            - {name: ICC_ONBOARD_WEBHOOK_HOST, value: "{{ include "icc.fullname" . }}-sd.{{ .Release.Namespace }}.svc.cluster.local"}
+            - {name: ICC_ONBOARD_WEBHOOK_PORT, value: "8444"}
+            {{- end }}
             {{- end }}
             {{- if .Values.radius.enabled }}
             {{- if not .Values.pki.enabled }}{{ fail "radius.enabled needs pki.enabled (the RADIUS servers trust the ICC CA)" }}{{ end }}
@@ -216,3 +224,6 @@ spec:
   selector: {{- include "icc.selector" . | nindent 4 }}
   ports:
     - {name: sd, port: 8081, targetPort: sd}
+    {{- if and .Values.pki.enabled .Values.onboarding.scep }}
+    - {name: webhook, port: 8444, targetPort: webhook}   # step-ca's SCEP webhooks (onboarding), HTTPS
+    {{- end }}
