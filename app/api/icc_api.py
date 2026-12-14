@@ -26,7 +26,7 @@ import icc_pki
 import icc_radius
 import icc_radius_policy
 
-VERSION = os.environ.get("ICC_VERSION", "0.5.2-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.6.0-beta")
 E = os.environ.get
 
 

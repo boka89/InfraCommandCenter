@@ -2,7 +2,7 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
-## [Unreleased]
+## [0.6.0-beta] — 2026-12-14
 
 ### Added
 - **PKI for RADIUS EAP-TLS (milestone 1, in development):** optional certificate authority ([docs/radius-pki.md](docs/radius-pki.md)).
