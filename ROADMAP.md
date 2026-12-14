@@ -16,7 +16,7 @@ ICC is in **beta** (current release 0.6.0-beta). Priorities can change based on 
 
 ## Shipped (0.6 beta)
 - **Certificate authority** (step-ca, one pod): device certificates from a CSR or a generated key, signing templates, revocation from the GUI, public CRL
-- **RADIUS** (FreeRADIUS, two pods with an ICC agent sidecar that keeps working while ICC restarts): **EAP-TLS**, **MAB** and **iPSK**, Cisco ISE-style policy sets, authorization rules and profiles (VLAN, ACL, reauthentication, identity PSK), NAS clients, live login log
+- **RADIUS** (FreeRADIUS, two pods with an ICC agent sidecar that keeps working while ICC restarts): **EAP-TLS**, **MAB** and **iPSK**, easy-to-read policy sets, authorization rules and profiles (VLAN, ACL, reauthentication, identity PSK), NAS clients, live login log
 - **Self-service onboarding** of BYOD endpoints without an MDM (Apple profile with SCEP, Windows script, Android and Linux guides); endpoints and identity groups under Policy
 - One Save button per page, with an unsaved-changes warning
 

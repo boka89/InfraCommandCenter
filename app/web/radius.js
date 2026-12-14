@@ -1,4 +1,4 @@
-/* RADIUS views of the Policy menu, laid out like Cisco ISE:
+/* RADIUS views of the Policy menu:
      #/rules            Policy Sets (ordered; conditions, allowed protocols, hits) — open one for its
                         Authentication and Authorization Policy (ordered rules: conditions -> authorization profile)
      #/rules?v=profiles Authorization Profiles (Policy Elements › Results): access type, VLAN, ACL, reauth timer, iPSK
@@ -58,7 +58,7 @@
     R.busy = ""; rerender();
   }
 
-  /* ---------- condition dictionary (ISE: Conditions Studio attributes) ---------- */
+  /* ---------- condition dictionary (attributes a condition can test) ---------- */
   function attrs(d, forSet) {
     const names = (gs) => gs.map((g) => [g.id, g.path || g.name]);
     const all = [

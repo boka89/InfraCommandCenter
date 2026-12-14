@@ -1,8 +1,12 @@
 # RADIUS and PKI (EAP-TLS, MAB, iPSK)
 
-> **Status: new in 0.6.0-beta, optional** (off unless `pki.enabled` / `radius.enabled`, or the Compose profiles `pki` / `radius`). Shipped: the certificate authority (device certificates issued and revoked from ICC, public CRL), the RADIUS servers (FreeRADIUS, two pods; EAP-TLS, MAB and iPSK with Cisco ISE-style policy sets, authorization profiles, VLAN assignment and a live log) and self-service onboarding of BYOD endpoints (iPhone, iPad, Mac, Windows, Android, Linux) without an MDM. Next steps (user certificates, auto-renewal, OCSP) are in the [roadmap](../ROADMAP.md).
+> **Status: new in 0.6.0-beta, optional** (off unless `pki.enabled` / `radius.enabled`, or the Compose profiles `pki` / `radius`). Shipped: the certificate authority (device certificates issued and revoked from ICC, public CRL), the RADIUS servers (FreeRADIUS, two pods; EAP-TLS, MAB and iPSK with easy-to-read policy sets, authorization profiles, VLAN assignment and a live log) and self-service onboarding of BYOD endpoints (iPhone, iPad, Mac, Windows, Android, Linux) without an MDM. Next steps (user certificates, auto-renewal, OCSP) are in the [roadmap](../ROADMAP.md).
 
 Devices on the network get a machine certificate from ICC's certificate authority and authenticate with it on switch ports and Wi-Fi (802.1X, EAP-TLS). Devices that cannot do 802.1X (printers, cameras, IoT) log in with their MAC address (MAB), and Wi-Fi with identity PSKs (iPSK) gives each group of devices its own passphrase on one SSID. There is no separate RADIUS inventory: every device in `inventory.yaml` has a **RADIUS** tab, and the **Policy** menu holds the BYOD endpoints, the network devices, the rules, the NAS clients, the login log, the CA and all certificates.
+
+Everything sits under the **Policy** menu in the sidebar, with one tab per area:
+
+![Policy menu, Endpoints tab](img/policy-endpoints.png)
 
 The Policy menu:
 
@@ -86,9 +90,11 @@ Uncomment the three `./pki/...` mounts of the `icc` service and the `ICC_PKI_*` 
 
 ## Use
 
+![Policy menu, Certificates tab](img/policy-certs.png)
+
 - **Policy › Endpoints**: identity groups (a tree), endpoints added with an onboarding link (certificate) or with a MAC address only (MAB, iPSK), edit (name, owner, MAC, group, system).
 - **Policy › Network devices**: network device groups, name/role/address overrides, and the RADIUS secret name that makes a device a NAS client.
-- **Policy › RADIUS policy**, laid out like Cisco ISE: **Policy Sets** (conditions, allowed protocols, hits; open one for its Authentication and Authorization Policy), **Authorization Profiles** (the results) and **RADIUS servers** (health, server certificate renewal, the expired-CRL setting). A "which rule matches?" tester for EAP-TLS and MAB.
+- **Policy › RADIUS policy**: **Policy Sets** (conditions, allowed protocols, hits; open one for its Authentication and Authorization Policy), **Authorization Profiles** (the results) and **RADIUS servers** (health, server certificate renewal, the expired-CRL setting). A "which rule matches?" tester for EAP-TLS and MAB.
 - **Policy › RADIUS Logs**: the last logins with the result, the method, policy set › rule › profile, the reason, NAS, SSID, client MAC, VLAN and the RADIUS server that answered.
 - **Policy › Certificate authority**: root and intermediate (subject, validity, fingerprint), the CRL (published, next update, number revoked) and its public URLs.
 - **Policy › Certificates**: every certificate with search and filters (active, expiring within 30 days, revoked, expired); **Revoke** with a reason and a confirmation.
@@ -100,7 +106,9 @@ Every issue and revocation is a commit (`pki: issued certificate … (by <login>
 
 ## RADIUS
 
-### The policy model (like Cisco ISE)
+### The policy model
+
+![Policy menu, RADIUS policy tab: policy sets](img/policy-rules.png)
 
 - **Policy sets**, in order: the first enabled set whose conditions hold takes the request. Each set allows **EAP-TLS**, **MAB** or both, says what happens to a MAC that is not under Endpoints (*reject*, or *continue* with the identity group **Unknown**), and holds its **authorization rules** plus a **Default** result. The last set, **Default**, has no conditions.
 - **Authorization rules**, in order: the first enabled rule whose conditions all hold gives its **authorization profile**; none matches → the set's Default result.
@@ -111,6 +119,10 @@ Every issue and revocation is a commit (`pki: issued certificate … (by <login>
 `radius.yaml` written before policy sets (a flat `policies:` list) still works: it reads as one **Default** policy set that allows EAP-TLS only, each old rule becoming a rule and a profile of the same id; the first save writes the new form.
 
 ### How a login is decided
+
+Every decision shows up on **Policy › RADIUS Logs**: result, method, the rule that matched, the reason and the VLAN.
+
+![Policy menu, RADIUS Logs tab](img/policy-log.png)
 
 1. **EAP-TLS**: FreeRADIUS runs the handshake; the client certificate must chain to the ICC root. The agent then rejects it if it is revoked (CRL or ICC), expired, unknown to ICC, a server certificate, or its device is gone.
 2. **MAB**: the switch or Wi-Fi controller sends the client MAC as user name and password (PAP or CHAP; `aabbccddeeff`, `aa-bb-…`, `aa:bb:…` or `aabb.ccdd.eeff`). FreeRADIUS checks that the password equals the user name, the agent that both are the `Calling-Station-Id` MAC, and looks the MAC up under Endpoints. Anything else (PEAP, a user name and password) is rejected.
