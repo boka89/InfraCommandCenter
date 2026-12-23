@@ -390,7 +390,10 @@ def main():
                         ICC_RADIUS_ACCT_PORT=str(AUTH_PORT + 1), ICC_RADIUS_RADDB=rad)
             chk = subprocess.run([have, "-d", rad, "-C"], env=renv, capture_output=True, text=True)
             check("radiusd -C accepts the config", chk.returncode == 0, chk.stdout[-1500:] + chk.stderr[-500:])
-            fr = subprocess.Popen(["sh", os.path.join(rad, "run.sh")], env=renv, stdout=open(os.path.join(tmp, "radiusd.log"), "w"), stderr=subprocess.STDOUT)
+            k8s = os.path.join(tmp, "raddb-k8s")  # as Kubernetes mounts the ConfigMap: a directory open to everyone
+            shutil.copytree(rad, k8s); os.chmod(k8s, 0o777)
+            renv.update(ICC_RADIUS_RADDB=k8s, ICC_RADIUS_PRIV_RADDB=os.path.join(tmp, "raddb-private"))
+            fr = subprocess.Popen(["sh", os.path.join(k8s, "run.sh")], env=renv, stdout=open(os.path.join(tmp, "radiusd.log"), "w"), stderr=subprocess.STDOUT)
             procs.append(fr)
             time.sleep(3)
             ca = os.path.join(d, "ca.crt")
@@ -442,6 +445,17 @@ def main():
             check("device view: last logins + settings", st == 200 and v["events"] and v["device"]["settings"]["enabled"] is False, (st, v.get("device")))
             st, v, _ = call("GET", "/papi/radius?device=ap01-hq")
             check("device view: NAS card", st == 200 and v["nas"]["ip"] == "127.0.0.1" and v["nasEvents"], (st, v.get("nas")))
+            # a new shared secret reaches the running FreeRADIUS (0.7.0: only after a pod restart)
+            st, ng, _ = call("GET", "/papi/netgroups")
+            st, v, _ = call("POST", "/papi/netgroups", {"groups": ng["groups"], "assign": ng["assign"], "overrides": ng["overrides"],
+                                                        "nas": [dict(nas_in[0], sharedSecret="a-new-secret-42")] + nas_in[1:]})
+            mab, ok = {"User-Name": "3c-22-fb-00-00-01", "User-Password": "3c-22-fb-00-00-01", "Calling-Station-Id": "3C-22-FB-00-00-01"}, False
+            for _ in range(8):
+                ok, out = radclient(AUTH_PORT, mab, "a-new-secret-42")
+                if ok:
+                    break
+                time.sleep(1)
+            check("a new NAS secret is loaded without a restart", st == 200 and ok, out[-600:] + open(os.path.join(tmp, "radiusd.log")).read()[-1500:])
         elif os.environ.get("ICC_RADIUS_TEST_REQUIRE") == "1":
             check("freeradius + eapol_test + radclient installed", False)
         else:

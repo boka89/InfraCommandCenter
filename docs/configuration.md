@@ -17,6 +17,7 @@ Helm values map to these variables in `charts/infra-command-center/templates/dep
 | `ICC_DATA_DIR` | `/data` | Data volume: repository clone, chat transcripts, job history, audit log ([what lives there](architecture.md#where-state-lives)) |
 | `ICC_SESSION_SECRET` | generated, stored in `/data` | HMAC key for session cookies |
 | `ICC_SESSION_TTL` | `43200` | Session lifetime in seconds |
+| `ICC_CA_FILE` (chart: `trustedCA`) | – | PEM file with your private CA, trusted on top of the public CAs for every TLS connection ICC makes: SSO, directory, AI agent, chat webhook, mail |
 | `ICC_TRUSTED_PROXIES` | – (chart with ingress: private networks) | Addresses or networks of the reverse proxies in front of ICC. Only they may set the client address (`X-Forwarded-For`) used by the sign-in lockout and log |
 | `ICC_COOKIE_SECURE` | `true` | Set `false` only for plain-HTTP testing |
 | `ICC_PORT` / `ICC_SD_PORT` / `ICC_API_PORT` | `8080` / `8081` / `8090` | Web, internal probe-target and API ports. Non-numeric values (Kubernetes service links such as `tcp://...`) are ignored |
@@ -32,6 +33,7 @@ Helm values map to these variables in `charts/infra-command-center/templates/dep
 |---|---|---|
 | `ICC_CONFIG_REPO` | – (local repo) | `git@host:org/repo.git` or `https://host/org/repo.git`. Empty: a local repository seeded from `example/config` |
 | `ICC_CONFIG_BRANCH` | `main` | Branch to read from and push to |
+| `ICC_GIT_TIMEOUT` | `10` | Seconds the Git server has to answer before a sync or a save reports that it is not reachable. |
 | `ICC_GIT_SYNC_S` | `15` | How often (seconds) ICC pulls the config repository in the background. Pages always read the local copy. |
 | `ICC_CONFIG_PATH` | – | Sub-directory holding the ICC files, for when they live inside a bigger GitOps repository |
 | `ICC_GIT_SSH_KEY` | – | Private deploy key (write access). `\n` sequences are accepted |

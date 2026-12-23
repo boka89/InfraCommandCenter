@@ -6,7 +6,7 @@ folders, config history and activity. Needs PyYAML. Exit code 0 = all good.
 
     python3 tests/smoke_test.py
 """
-import http.cookiejar, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import http.client, http.cookiejar, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 API_PORT, OIDC_PORT = 18190, 18999
@@ -89,6 +89,17 @@ def main():
         check("planner done", st == 200 and [x for x in d["tasks"] if x["title"] == "Smoke task"][0]["status"] == "done", d)
         st, d, _ = call(op, "DELETE", f"/papi/todo/{t[0]['i']}", {"expectTitle": "Smoke task"})
         check("planner delete", st == 200 and not [x for x in d["tasks"] if x["title"] == "Smoke task"], d)
+        st, d, _ = call(op, "POST", "/papi/todo", {"section": "Network", "title": "Lines", "details": "First\n- one\n- two"})
+        t = next((x for x in d.get("tasks", []) if x["title"] == "Lines"), {})
+        check("planner keeps line breaks, one line in Git", t.get("details") == "First\n- one\n- two"
+              and "First<br>- one<br>- two" in open(os.path.join(data, "repo", "planner.md")).read(), t)
+        call(op, "DELETE", f"/papi/todo/{t.get('i')}", {"expectTitle": "Lines"})
+        hc = http.client.HTTPConnection(*B[7:].split(":"), timeout=5)  # keep-alive: the body of a refused POST must not become the next request
+        hc.request("POST", "/papi/todo", body=json.dumps({"title": "x" * 500}), headers={"Content-Type": "application/json"})
+        r1 = hc.getresponse(); r1.read()
+        hc.request("GET", "/papi/health"); r2 = hc.getresponse()
+        check("refused POST leaves the connection usable", r1.status == 401 and r2.status == 200, (r1.status, r2.status))
+        hc.close()
         st, d, _ = call(op, "POST", "/papi/prefs", {"theme": "light", "tz": "Europe/Vienna"})
         check("settings saved", st == 200 and d["prefs"]["tz"] == "Europe/Vienna", d)
         st, d, _ = call(op, "POST", "/papi/hermes/folders", {"op": "create", "name": "Branch"})
@@ -129,6 +140,11 @@ def main():
         check("icon path traversal refused", call(op, "GET", "/papi/icons/..%2Ficc.yaml")[0] == 404)
         st, d, _ = call(op, "GET", "/papi/docs/nav")
         check("docs nav (nav.yml)", st == 200 and d["nav"][0]["path"] == "index.md" and d["pages"] == 5, d)
+        dd = os.path.join(data, "repo", "docs", "unlisted.md")
+        open(dd, "w").write("# Not in the nav\n")
+        st, d, _ = call(op, "GET", "/papi/docs/nav")
+        check("docs nav: a page that nav.yml does not name is listed", any(x["title"] == "Other pages" and x["children"][0]["path"] == "unlisted.md" for x in d["nav"]), d["nav"])
+        os.remove(dd)
         st, d, _ = call(op, "GET", "/papi/docs/page?path=network.md")
         check("docs page: mermaid + tabs", st == 200 and d["mermaid"] and "tabbed-set" in d["html"] and d["toc"], str(d)[:200])
         st, d, _ = call(op, "GET", "/papi/docs/page?path=index.md")

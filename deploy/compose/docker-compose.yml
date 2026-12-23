@@ -8,7 +8,7 @@ name: icc
 
 services:
   icc:
-    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.0-beta}
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.1-beta}
     restart: unless-stopped
     ports: ["${ICC_HTTP_PORT:-8080}:8080"]       # web UI. Port 8081 (probe targets) stays internal.
     env_file: .env
@@ -18,6 +18,7 @@ services:
       - icc-data:/data
       # - ./users.yaml:/etc/icc/users.yaml:ro   # more local users (password hashes)
       # - ./ldap-ca.pem:/etc/icc/ldap-ca.pem:ro # private CA of your directory (ICC_LDAP_CA_FILE)
+      # - ./my-ca.pem:/etc/icc/my-ca.pem:ro     # private CA of your SSO, webhook, mail or Hermes server (.env: ICC_CA_FILE=/etc/icc/my-ca.pem)
       # PKI (profile pki): only the public root and the provisioner key, never the intermediate key
       # - ./pki/root_ca.crt:/etc/icc/pki/root_ca.crt:ro
       # - ./pki/provisioner.key:/etc/icc/pki/provisioner.key:ro
@@ -57,6 +58,16 @@ services:
     volumes:
       - vw-data:/data
 
+  ca-init:
+    # one-shot: Docker creates the volume as root, step-ca runs as uid 1000
+    profiles: [pki]
+    image: smallstep/step-ca:0.30.2
+    user: "0"
+    network_mode: none
+    entrypoint: [chown, "-R", "1000:1000", /home/step/db]
+    volumes:
+      - ca-data:/home/step/db
+
   ca:
     # Certificate authority for RADIUS EAP-TLS (step-ca, one container, Badger database in ca-data).
     # Create ./pki with: scripts/icc_pki_init.sh --name "<org>" --dns ca --public-url https://<icc host> --out <dir>
@@ -64,6 +75,8 @@ services:
     profiles: [pki]
     image: smallstep/step-ca:0.30.2
     restart: unless-stopped
+    depends_on:
+      ca-init: {condition: service_completed_successfully}
     command: [step-ca, --password-file, /home/step/secrets/password, /home/step/config/ca.json]
     volumes:
       - ca-data:/home/step/db
@@ -79,7 +92,7 @@ services:
     # NAS secrets: one file per secret name in ./radius-nas/ (the names you use on Policy > NAS clients).
     # For a second server, run the same two services on another host with ICC_RADIUS_ICC_URL pointing here.
     profiles: [radius]
-    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.0-beta}
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.1-beta}
     restart: unless-stopped
     entrypoint: [python3, /app/api/icc_radius_agent.py]
     user: "10001:101"         # writes files group 101 (freerad) can read
@@ -95,6 +108,11 @@ services:
       - radius-state:/data
       - radius-run:/icc
       - ./radius-nas:/secrets/nas:ro
+    healthcheck:              # the image's own check asks for the web UI, which this container does not run
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9812/healthz"]
+      interval: 30s
+      timeout: 6s
+      start_period: 60s
 
   radius:
     profiles: [radius]

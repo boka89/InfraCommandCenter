@@ -14,6 +14,12 @@ publicUrl: ""
 # networks (10/8, 172.16/12, 192.168/16), because the ingress controller connects from a pod address.
 trustedProxies: []
 
+# Your private CA, for everything ICC connects to over TLS (SSO, directory, AI agent, chat webhook, mail, metrics).
+# Trusted on top of the public CAs. ConfigMap with the PEM file: kubectl -n icc create configmap lab-ca --from-file=ca.crt
+trustedCA:
+  configMap: ""
+  key: ca.crt
+
 # ---------------------------------------------------------------- configuration repository
 # Everything ICC shows comes from a Git repository (icc.yaml, inventory.yaml, structure.yaml,
 # planner.md, changelog.md, settings/). Leave `repo` empty to start with a local repository on the
@@ -207,7 +213,7 @@ radius:
   image: freeradius/freeradius-server:3.2.11
   serverName: ""            # name in the RADIUS server certificate that clients pin; default radius.<publicUrl host>
   serverCertDays: 90        # server certificate validity; the agent renews at 2/3
-  nasSecret: ""             # existing Secret, one key per NAS secret name used on Policy > NAS clients (values never in Git)
+  nasSecret: ""             # optional: type shared secrets in ICC (Policy > Network devices) or keep them in this Secret, one key per device
   agentTokenSecret: ""      # existing Secret with key `token` (ICC <-> agents); empty = generated and kept across upgrades
   pollSeconds: 15
   service:

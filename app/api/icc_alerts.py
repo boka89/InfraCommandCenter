@@ -9,12 +9,13 @@ import json
 import os
 import re
 import smtplib
-import ssl
 import threading
 import time
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
+
+import icc_tls
 
 E = os.environ.get
 
@@ -144,7 +145,7 @@ def _email(text, subject):
     m = EmailMessage()
     m["Subject"], m["From"], m["To"] = subject, SMTP_FROM, ", ".join(SMTP_TO)
     m.set_content(text.replace("**", ""))
-    ctx = ssl.create_default_context()
+    ctx = icc_tls.context()
     with (smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20, context=ctx) if SMTP_TLS == "ssl" else smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20)) as c:
         if SMTP_TLS == "starttls":
             c.starttls(context=ctx)

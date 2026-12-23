@@ -29,8 +29,11 @@ import icc_onboard
 import icc_pki
 import icc_radius
 import icc_radius_policy
+import icc_tls
 
-VERSION = os.environ.get("ICC_VERSION", "0.7.0-beta")
+icc_tls.install()
+
+VERSION = os.environ.get("ICC_VERSION", "0.7.1-beta")
 E = os.environ.get
 
 
@@ -433,12 +436,21 @@ def _key_perms():
         pass
 
 
-def _git(*args, check=True, cwd=None):
+GIT_TIMEOUT = max(3, int(E("ICC_GIT_TIMEOUT", "10") or 10))   # seconds the Git server has to answer
+
+
+def _git(*args, check=True, cwd=None, timeout=120):
     _key_perms()
-    ssh = f"ssh -i {KEY_FILE} -o IdentitiesOnly=yes -o UserKnownHostsFile={KNOWN_HOSTS} -o StrictHostKeyChecking=" \
+    ssh = f"ssh -i {KEY_FILE} -o ConnectTimeout={GIT_TIMEOUT} -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o IdentitiesOnly=yes -o UserKnownHostsFile={KNOWN_HOSTS} -o StrictHostKeyChecking=" \
           + ("yes" if os.path.exists(KNOWN_HOSTS) and os.path.getsize(KNOWN_HOSTS) else "accept-new")
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", **({"GIT_SSH_COMMAND": ssh} if os.path.exists(KEY_FILE) else {}))
-    r = subprocess.run(["git", "-C", cwd or REPO_DIR, *args], capture_output=True, text=True, env=env, timeout=120)
+    try:
+        r = subprocess.run(["git", "-C", cwd or REPO_DIR, *args], capture_output=True, text=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:  # its text holds the whole command line
+        if check:
+            raise RuntimeError(f"The Git server does not answer (git {args[0]}, {timeout} s).") from None
+        log(f"git {args[0]}: no answer within {timeout} s")
+        return ""
     if check and r.returncode:
         raise RuntimeError(f"git {args[0]}: {r.stderr.strip()[-300:]}")
     return r.stdout
@@ -460,6 +472,10 @@ SYNC = {"ok": None, "at": 0.0, "error": "", "head": ""}  # last background sync,
 def _fetch():
     with fetch_lock:
         _git("remote", "set-url", "origin", remote_url())
+        # a cheap question first: a server that is gone is noticed after GIT_TIMEOUT seconds, however large a fetch may get
+        head = _git("ls-remote", "origin", f"refs/heads/{BRANCH}", timeout=GIT_TIMEOUT).split()[:1]
+        if head and head == _git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{BRANCH}", check=False).split()[:1]:
+            return
         _git("fetch", "-q", "origin", f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
 
 
@@ -519,8 +535,8 @@ def commit_push(sess, message, paths):
     head = _git("rev-parse", "HEAD").strip()
 
     def publish():
-        out = _git("push", "-q", "origin", f"{head}:refs/heads/{BRANCH}", check=False)
-        return out, _git("ls-remote", "origin", f"refs/heads/{BRANCH}", check=False).split()[:1] == [head]
+        out = _git("push", "-q", "origin", f"{head}:refs/heads/{BRANCH}", check=False, timeout=3 * GIT_TIMEOUT)
+        return out, _git("ls-remote", "origin", f"refs/heads/{BRANCH}", check=False, timeout=GIT_TIMEOUT).split()[:1] == [head]
     push, ok = git_write.network(publish)
     if not ok:
         log("push failed / race", push)
@@ -643,6 +659,7 @@ def parse_line(rest):
         t["title"], t["details"] = m.group(1).strip(), m.group(2).strip()
     else:
         t["title"], t["details"] = rest.strip(), ""
+    t["details"] = re.sub(r"\s*<br\s*/?>\s*", "\n", t["details"])  # one task is one line in Git, its line breaks are <br>
     return t
 
 
@@ -703,7 +720,7 @@ def build_line(t):
     det = t.get("details") or ""
     if done and not re.search(r"done \d{4}-\d\d-\d\d", det):
         det = (f"done {time.strftime('%Y-%m-%d')}" + (f": {det}" if det else ""))
-    return f"- [{'x' if done else ' '}] " + "".join(f"`{x}` " for x in tags) + f"**{t['title']}**" + (f" — {det}" if det else "")
+    return f"- [{'x' if done else ' '}] " + "".join(f"`{x}` " for x in tags) + f"**{t['title']}**" + (" — " + det.replace("\n", "<br>") if det else "")
 
 
 def validate(b, partial_from=None):
@@ -711,7 +728,7 @@ def validate(b, partial_from=None):
     if "title" in b:
         t["title"] = clean(b["title"], 200).replace("**", "").replace("`", "'")
     if "details" in b:
-        t["details"] = clean(b["details"], 2000)
+        t["details"] = re.sub(r"\n{3,}", "\n\n", "\n".join(clean(x, 2000) for x in str(b["details"] or "").splitlines())).strip()[:2000]
     if "prio" in b:
         if b["prio"] not in ("P1", "P2", "P3"):
             raise ValueError("prio")
@@ -1099,7 +1116,7 @@ def pki_issue(sess, b):
         raise ValueError("mode")
     info = icc_pki.cert_info(pem)
     rec = icc_pki.record(info, pem, device, mode, sess["u"])
-    _pki_commit(sess, rec, f"issued certificate {info['serial']} for {device} ({info['subject']}, until {info['notAfter'][:10]})")
+    _pki_commit(sess, rec, f"issued certificate {info['serial']} {'for ' + device + ' ' if device else ''}({info['subject']}, until {info['notAfter'][:10]})")
     log("pki issue", device, info["serial"], mode, "by", sess["u"])
     out = {"cert": {k: v for k, v in rec.items() if k != "pem"}, "pem": pem}
     if p12:
@@ -2129,6 +2146,10 @@ def changelog_add(sess, text):
     open(f, "w", encoding="utf-8").write(cur)
 
 
+def site_name(sid):
+    return next((str(x.get("name") or sid) for x in inventory()["sites"] if x.get("id") == sid), sid)
+
+
 def config_files():
     base = [("Instance settings", rp("icc.yaml"), "Name, links, AI house rules, Kubernetes/capacity hints"),
             ("Site structure", rp("structure.yaml"), "Regions, sites, buildings, floors"),
@@ -2139,9 +2160,12 @@ def config_files():
             ("Docs", DOCS_DIR or rp("docs"), "Documentation pages (Markdown, shown on the Docs page)"),
             ("User settings", rp("settings/users"), "Per-user settings (theme, time zone)"),
             ("Hermes folders", rp("settings/hermes"), "Per-user chat folders/projects and their instructions"),
-            ("Access", rp("access.yaml"), "Who can use the AI agent and what it may use (Access page)"),
+            ("Access", rp("access.yaml"), "Roles, AI access and what the AI agent may use (Access page)"),
             ("RADIUS policy", rp("radius.yaml"), "RADIUS rules, NAS clients and defaults (Policy page)"),
-            ("RADIUS device settings", rp("radius-devices.yaml"), "Per-device RADIUS settings (RADIUS tab on inventory items)")]
+            ("RADIUS device settings", rp("radius-devices.yaml"), "Per-device RADIUS settings (RADIUS tab on inventory items)"),
+            ("Network device groups", rp("netgroups.yaml"), "Groups of network devices and NAS clients (Policy › Network devices)"),
+            ("Endpoints", rp("endpoints.yaml"), "Phones, laptops and MAC addresses, their identity groups (Policy › Endpoints)"),
+            ("Certificate templates", rp("cert-templates.yaml"), "Validity and names for new certificates (Policy › Certificate authority)")]
     for x in icc_cfg().get("configFiles") or []:  # extra repo paths to show (e.g. Helm values of the platform)
         if x.get("path"):
             base.append((str(x.get("name") or x["path"]), str(x["path"]).strip("/"), str(x.get("desc") or "")))
@@ -3054,7 +3078,21 @@ class H(BaseHTTPRequestHandler):
     def ip(self):
         return (self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
 
+    def parse_request(self):  # one object serves every request of a keep-alive connection
+        self._body_read = False
+        return super().parse_request()
+
+    def _drain(self):
+        """a refused request leaves its body in the connection, where it would be parsed as the next request"""
+        n = int(self.headers.get("Content-Length") or 0) if self.headers and not self._body_read else 0
+        self._body_read = True
+        if 0 < n <= 1_048_576:
+            self.rfile.read(n)
+        elif n:
+            self.close_connection = True
+
     def send(self, code, obj=None, headers=None):
+        self._drain()
         b = b"" if code in (204, 302) else json.dumps(obj if obj is not None else {}).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -3080,6 +3118,8 @@ class H(BaseHTTPRequestHandler):
 
     def body(self, limit=65536):
         n = int(self.headers.get("Content-Length") or 0)
+        if n <= limit:
+            self._body_read = True
         if n > limit:
             raise ValueError("too large")
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
@@ -3848,8 +3888,8 @@ class H(BaseHTTPRequestHandler):
                 levels = ["no priority (informational)", "P3 low: plan a fix", "P2 high: act today", "P1 critical: outage, act now"]
                 prompt = ALARM_PROMPT.format(agent=assistant_name(), name=s["n"], user=s["u"], title=a["title"], level=levels[a["level"]], site=a["site"] or "—",
                                              kind=a["kind"] or "other", why=a["why"] or "—", entry=entry, context=ctx)
-                intro = (f"**Alarm:** {a['title']}  \n**Priority:** {levels[a['level']]} · **Site:** {a['site'] or '—'}  \n"
-                         f"**Reason:** {a['why'] or '—'}\n\n{assistant_name()} checks and fixes it; the report ends with *What went wrong · Diagnosis · Fix · Result*.")
+                intro = (f"**Alarm:** {a['title']}  \n**Priority:** {levels[a['level']]} · **Site:** {site_name(a['site']) if a['site'] else '—'}  \n"
+                         f"**Reason:** {a['why'] or '—'}\n\n{assistant_name()} checks and fixes it; the report ends with What went wrong, Diagnosis, Fix and Result.")
                 c = run_chat(s, "alarms", f"Alarm: {a['title']}", intro)
                 j = start_job("alarm", s, f"Alarm: {a['title']}", prompt, alarm=a, chat=c["id"])
                 attach_job(s, c, j)

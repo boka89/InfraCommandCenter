@@ -13,13 +13,14 @@ import json
 import os
 import re
 import secrets
-import ssl
 import subprocess
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+
+import icc_tls
 
 E = os.environ.get
 URL = E("ICC_PKI_URL", "").rstrip("/")                       # step-ca, e.g. https://icc-ca.icc.svc.cluster.local:9000
@@ -34,7 +35,7 @@ CRL_REFRESH_S = int(E("ICC_PKI_CRL_REFRESH_S", "1800") or 1800)
 
 SERIAL_RE = re.compile(r"^[0-9a-f]{2,64}$")
 REASONS = {"unspecified": 0, "keyCompromise": 1, "affiliationChanged": 3, "superseded": 4, "cessationOfOperation": 5}
-_state = {"crl_at": 0.0, "crl_error": "", "ca_error": ""}
+_state = {"next": 0.0, "crl_at": 0.0, "crl_error": "", "ca_error": ""}
 _lock = threading.Lock()
 DATA = E("ICC_DATA_DIR", "/data")
 
@@ -165,7 +166,7 @@ def token(audience_path, sub, sans=None, extra=None):
 
 
 def _ctx():
-    return ssl.create_default_context(cafile=ROOT_FILE) if ROOT_FILE and os.path.exists(ROOT_FILE) else ssl.create_default_context()
+    return icc_tls.context(cafile=ROOT_FILE) if ROOT_FILE and os.path.exists(ROOT_FILE) else icc_tls.context()
 
 
 def ca(method, path, body=None, raw=False, timeout=20):
@@ -217,7 +218,7 @@ def refresh(force=False):
     if not enabled():
         return
     with _lock:
-        if not force and time.time() - _state["crl_at"] < CRL_REFRESH_S:
+        if not force and time.time() < _state["next"]:
             return
         try:
             roots = ca("GET", "/1.0/roots").get("crts") or []
@@ -237,6 +238,8 @@ def refresh(force=False):
         except Exception as ex:
             _state["crl_error"] = str(ex)[:300]
         _state["crl_at"] = time.time()
+        # after a failure the next round (60 s) tries again: on a fresh install ICC is up before its CA
+        _state["next"] = 0.0 if _state["ca_error"] or _state["crl_error"] else _state["crl_at"] + CRL_REFRESH_S
 
 
 def watcher():

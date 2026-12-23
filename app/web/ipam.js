@@ -68,7 +68,7 @@ window.networksPage = () => {
   const sites = [...new Set(nets.map((n) => n.site))];
   for (const sid of sites) {
     const sn = nets.filter((n) => n.site === sid).sort((a, b) => a.vlan - b.vlan);
-    h += `<div class="card pad0 ip-map"><div class="title" style="padding:12px 14px 0"><h2>${sitePill(sid)} VLAN map</h2><span class="faint">${sn.length} networks</span></div>
+    h += `<div class="card pad0 ip-map"><div class="title" style="padding:12px 14px 0"><h2>${sitePill(sid)} VLAN map</h2><span class="faint">${plural(sn.length, "network")}</span></div>
       <table class="tbl"><thead><tr><th>VLAN</th><th>Network</th><th>Subnet</th><th>Gateway</th><th>DHCP scope</th><th>Scope usage</th><th>Addresses used</th><th>Status</th></tr></thead><tbody>
       ${sn.map((n) => {
         const pu = n.dhcp.size ? n.dhcp.used / n.dhcp.size : 0, au = n.hosts ? n.addrUsed / n.hosts : 0, open = S.ipamOpen[n.id];

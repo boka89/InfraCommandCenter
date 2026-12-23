@@ -36,6 +36,8 @@ import threading
 import time
 import urllib.request
 
+import icc_tls
+
 CACHE_TTL = 30
 _cache = {}
 _lock = threading.Lock()
@@ -71,7 +73,7 @@ class Unifi:
         self.site = c.get("unifiSite") or "default"
         env = lambda k: os.environ.get(c[k], "") if str(c.get(k) or "").startswith("ICC_UNIFI_") else ""
         self.key, self.user, self.pw = env("apiKeyEnv"), env("userEnv"), env("passEnv")
-        self.ctx = ssl.create_default_context()
+        self.ctx = icc_tls.context()
         if not c.get("verifyTls"):  # controllers usually run a self-signed certificate
             self.ctx.check_hostname = False
             self.ctx.verify_mode = ssl.CERT_NONE
@@ -99,7 +101,7 @@ class Unifi:
         if self.key or self.logged_in:
             return
         if not (self.user and self.pw):
-            raise RuntimeError(f"controller {self.c.get('id')}: no credentials (apiKeyEnv or userEnv/passEnv)")
+            raise RuntimeError("no sign-in set. Give its apiKeyEnv, or userEnv and passEnv, in networks.yaml and set those variables")
         path = "/api/auth/login" if self.type == "unifi-os" else "/api/login"
         self._req("POST", self.url + path, {"username": self.user, "password": self.pw, "remember": False})
         self.logged_in = True
@@ -126,7 +128,7 @@ def load_live(ctrl):
         out["clients"] = u.call("GET", "stat/sta")
         out["users"] = u.call("GET", "rest/user")
     except Exception as ex:  # noqa: BLE001 — the page still shows the Git plan
-        out["error"] = f"{type(ex).__name__}: {ex}"[:300]
+        out["error"] = (str(ex) if type(ex) is RuntimeError else f"{type(ex).__name__}: {ex}")[:300]
     with _lock:
         _cache[cid] = out
     return out

@@ -35,9 +35,21 @@
   const dirtyProfs = () => !!(R.profs && R.data && (JSON.stringify(R.profs.map(strip)) !== JSON.stringify(custom(R.data).map(strip)) || R.profs.some((p) => p.pskValue)));
   const dirtyDefs = () => !!(R.defs && R.data && JSON.stringify(R.defs) !== JSON.stringify(R.data.defaults));
   const dirty = () => dirtySets() || dirtyProfs() || dirtyDefs();
+  /* a condition with nothing chosen would vanish on save and the rule would match everyone: refuse it */
+  function emptyCond() {
+    const hole = (m) => Object.keys(m || {}).find((k) => !(m[k] || []).filter((v) => String(v).trim()).length);
+    const say = (where, k, forSet) => `${where}: the condition “${(attrs(R.data, forSet).find(([x]) => x === k) || [k, "", k])[2]}” has no value. Choose one or remove the condition.`;
+    for (const s of R.sets || []) {
+      const k = hole(s.match); if (k) return say(`Policy set “${s.name || s.id}”`, k, true);
+      for (const r of s.rules || []) { const q = hole(r.match); if (q) return say(`Rule “${r.name || r.id || "unnamed"}” in “${s.name || s.id}”`, q, false); }
+    }
+    return "";
+  }
   /* the RADIUS policy page's one Save (bottom right, app.js): policy sets, authorization profiles and the CRL
      setting together, one commit */
   async function saveAll() {
+    const empty = emptyCond();
+    if (empty) { R.err = empty; rerender(); return R.err; }
     const sections = {};
     if (dirtySets()) sections.policySets = R.sets;
     if (dirtyProfs()) sections.profiles = R.profs;
@@ -275,7 +287,7 @@
     const rows = (d.events || []).filter((e) => (R.ld === "all" || e.decision === R.ld) && (!q || [e.device, e.reason, e.nas, e.ssid, e.mac, e.cn, e.policy, e.rule, e.profile, e.method].join(" ").toLowerCase().includes(q)));
     return `<div class="filters"><input type="search" id="rr-lq" placeholder="Device, reason, MAC, rule…" value="${esc(R.lq)}">
       <select id="rr-ld">${[["all", "All"], ["accept", "Accepted"], ["reject", "Rejected"]].map(([v, l]) => `<option value="${v}" ${R.ld === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <span class="sp"></span><span class="faint">last ${(d.events || []).length} logins</span></div><div class="card pad0 scroll">${evTable(rows, ["device", "agent"])}</div>`;
+      <span class="sp"></span><span class="faint">${(d.events || []).length ? `last ${plural(d.events.length, "login")}` : "no logins yet"}</span></div><div class="card pad0 scroll">${evTable(rows, ["device", "agent"])}</div>`;
   }
 
   function view(v) {

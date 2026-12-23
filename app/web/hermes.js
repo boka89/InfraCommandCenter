@@ -101,6 +101,7 @@ function sideHtml() {
 
 /* ---------------- main pane ---------------- */
 function downBanner() {
+  if (!(ICC().features || {}).hermes) return `<div class="banner hint">${icon("hermes")}<span><b>No AI agent is set up yet.</b> ICC works without one. To chat, run Planner tasks and check alarms with AI, connect a Hermes Agent (ICC_HERMES_URL), see docs/ai-hermes.md.</span></div>`;
   return S.hHealth && !S.hHealth.ok ? `<div class="banner bad">${dot("down")}<span><b>${esc(AGENT())} is not reachable</b> (${esc(S.hHealth.error || "no answer")}). ICC talks to the Hermes Agent API server (ICC_HERMES_URL); messages can't be sent until it answers. See docs/ai-hermes.md.</span></div>` : "";
 }
 function composer(ph) {

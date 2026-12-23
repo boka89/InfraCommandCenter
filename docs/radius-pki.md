@@ -84,6 +84,7 @@ ICC gets only the root certificate and the provisioner key; the intermediate key
 mkdir -p deploy/compose/pki && cp icc-pki/cluster/* deploy/compose/pki/
 sudo chown 1000 deploy/compose/pki/{ca.json,intermediate_ca.crt,intermediate_ca_key,password}   # step-ca runs as uid 1000
 sudo chown 10001 deploy/compose/pki/{provisioner.key,provisioner.kid}                           # ICC runs as uid 10001
+sudo chmod 644 deploy/compose/pki/root_ca.crt                                                  # public; ICC and step-ca both read it
 ```
 
 Uncomment the three `./pki/...` mounts of the `icc` service and the `ICC_PKI_*` lines in `.env`, then `docker compose --profile pki up -d`. Generate the PKI with `--dns ca`.
@@ -164,6 +165,8 @@ radius:
   service:
     loadBalancerIPs: [10.10.0.61, 10.10.0.62]   # one fixed address per RADIUS server (MetalLB, k3s ServiceLB)
 ```
+
+**One node only (K3s with its built-in ServiceLB):** both RADIUS Services want port 1812 on the same node, so the second one stays `pending`. Set `radius.replicas: 1`, or give each server its own node with the node label `svccontroller.k3s.cattle.io/lbpool`, or use MetalLB with two addresses.
 
 The chart adds a `<release>-radius` StatefulSet (2 pods, spread over nodes, PodDisruptionBudget 1), one UDP Service per pod (1812/1813, `externalTrafficPolicy: Local` so FreeRADIUS sees the NAS's real address, which the shared secret is matched on), a ConfigMap with the FreeRADIUS configuration and a generated token Secret for ICC and the agents. The agents' metrics (`icc_radius_logins_total`, `icc_radius_bundle_age_seconds`, `icc_radius_crl_seconds_to_next_update`, `icc_radius_server_cert_seconds_left`) are on port 9812 of the headless `<release>-radius` Service. Image: `freeradius/freeradius-server:3.2.11` (`radius.image`); the agent runs from the ICC image.
 

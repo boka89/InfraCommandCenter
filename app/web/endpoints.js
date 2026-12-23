@@ -166,8 +166,8 @@
         <input id="eps-ssid" placeholder="Wi-Fi network (SSID)" value="${esc(s.ssid)}" ${dis}>
         <label class="pill"><input type="checkbox" id="eps-hidden" ${s.hidden ? "checked" : ""} ${dis}> hidden network</label>
         <label class="pill"><input type="checkbox" id="eps-wired" ${s.wired ? "checked" : ""} ${dis}> wired 802.1X too (Mac, Windows)</label>
-        <input id="eps-link" inputmode="numeric" placeholder="Link valid (days)" value="${esc(s.linkDays)}" style="max-width:150px" title="days a link works" ${dis}>
-        <input id="eps-cert" inputmode="numeric" placeholder="Certificate (days)" value="${esc(s.certDays)}" style="max-width:150px" title="validity of endpoint certificates" ${dis}>
+        <label class="eps-field">Link works for <input id="eps-link" inputmode="numeric" value="${esc(s.linkDays)}" ${dis}> days</label>
+        <label class="eps-field">Certificate valid for <input id="eps-cert" inputmode="numeric" value="${esc(s.certDays)}" ${dis}> days</label>
         <input id="eps-help" placeholder="Note on the onboarding page, e.g. who to call" value="${esc(s.help)}" style="flex-basis:100%" ${dis}></form>
       <p class="muted acc-note">Apple devices: ${d.scep ? "SCEP, the key never leaves the device." : "the profile carries a key made by ICC (PKCS#12). Set up SCEP for keys made on the device (docs/radius-pki.md, Onboarding)."} RADIUS server name pinned on the devices: <span class="mono">${esc(d.serverName || "not set (ICC_RADIUS_SERVER_NAME)")}</span>.</p></div>`;
   }

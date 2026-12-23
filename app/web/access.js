@@ -11,7 +11,6 @@
   const rank = (r) => ["none", "viewer", "operator", "admin"].indexOf(r);
   const norm = (n) => String(n || "").trim().replace(/\s*,\s*/g, ",").toLowerCase();
   const cn = (n) => { const m = /^(?:cn|ou)=((?:\\.|[^,\\])+)/i.exec(n || ""); return m ? m[1].replace(/\\(.)/g, "$1") : String(n || ""); };
-  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const ROLE_HELP = { viewer: "sees every page, changes nothing", operator: "edits the Planner, docs and network plan; can be given AI access", admin: "everything: access, certificates, RADIUS, endpoints, backup" };
   const isAdmin = () => !!(S.me && S.me.role === "admin");
 
@@ -103,7 +102,7 @@
         <td>${roleSel(r.role, `data-acc-role="${i}"`, `Role of ${who(r)}`)}</td>
         <td>${sw(r.ai, `data-acc-ai="${i}"`, `${agentName()} access for ${who(r)}`, rank(r.role) < 2 ? "1" : "", needsOp)}</td>
         <td class="num"><button class="ghost sm" data-acc-del="${i}" title="Remove this rule" aria-label="Remove the rule for ${esc(who(r))}">${icon("trash")}</button></td></tr>`).join("")}
-      <tr class="acc-else"><td><div class="nmcell">${kindIcon("")}<div><b>Everyone else</b><div class="sub">${esc(d.signin.ldapGroup ? `members of ${cn(d.signin.ldapGroup)}` : base ? "members of the allowed SSO groups" : "every other account that can sign in")}</div></div></div></td>
+      <tr class="acc-else"><td><div class="nmcell">${kindIcon("")}<div><b>Everyone else</b><div class="sub">${esc(d.signin.ldapGroup && !d.signin.oidc ? `members of ${cn(d.signin.ldapGroup)}` : "every other account that can sign in")}</div></div></div></td>
         <td>${roleSel(A.d.default.role, 'data-acc-role="else"', "Role of everyone else", true)}</td>
         <td>${sw(A.d.default.ai, 'data-acc-ai="else"', `${agentName()} access for everyone else`, rank(A.d.default.role) < 2 ? "1" : "", needsOp)}</td><td></td></tr>
       </tbody></table></div>

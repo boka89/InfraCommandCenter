@@ -223,7 +223,7 @@ def poller():
         except Exception as ex:  # noqa: BLE001
             S["bundleError"] = str(ex)[:300]
             log("bundle:", ex)
-        if S["bundle"] and (time.time() - last_cert > 600 or not os.path.exists(os.path.join(RUN, "server.pem"))):
+        if S["bundle"] and (time.time() - last_cert > (60 if S["serverCertError"] else 600) or not os.path.exists(os.path.join(RUN, "server.pem"))):
             server_cert(S["bundle"])
             last_cert = time.time()
         time.sleep(POLL_S)

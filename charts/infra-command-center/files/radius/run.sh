@@ -19,14 +19,14 @@ done
 # Kubernetes mounts the ConfigMap volume dir 0777, and radiusd refuses a globally writable raddb: run from a private copy
 PRIV=${ICC_RADIUS_PRIV_RADDB:-/tmp/raddb}
 private() {
-	rm -rf "$PRIV"; mkdir -p "$PRIV" && cp -L "$D"/* "$PRIV"/ 2>/dev/null
-	echo "$PRIV"
+	rm -rf "$1"; mkdir -p "$1" && cp -L "$D"/* "$1"/ 2>/dev/null
+	echo "$1"
 }
 sum() { cat $FILES 2>/dev/null | md5sum; }
 pid=""
 start() {
 	cur=$(sum)
-	"$BIN" -d "$(private)" -f -l stdout $ICC_RADIUS_ARGS &
+	"$BIN" -d "$(private "$PRIV")" -f -l stdout $ICC_RADIUS_ARGS &
 	pid=$!
 }
 stop() {
@@ -45,12 +45,14 @@ while :; do
 	fi
 	new=$(sum)
 	if [ "$new" != "$cur" ]; then
-		if "$BIN" -d "$D" -C >/dev/null 2>&1; then
+		# also from a private copy: on the 0777 mount the check itself is refused and no change would ever be applied
+		if err=$("$BIN" -d "$(private "$PRIV.check")" -C 2>&1); then
 			echo "NAS clients, CA chain or server certificate changed; restarting radiusd"
 			stop
 			start
 		else
 			echo "new files fail the config check (radiusd -C); keeping the running server"
+			echo "$err" | grep -v '^$' | tail -n 5
 			cur=$new
 		fi
 	fi

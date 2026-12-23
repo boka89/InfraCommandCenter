@@ -73,7 +73,7 @@
         <div class="card pad0 scroll" style="margin-top:14px"><div class="title" style="padding:12px 14px 0"><h2>Without a group</h2><span class="faint">${none.length}</span></div>
         ${none.length ? `<table class="tbl acc-tbl"><tbody>${none.map((m) => `<tr><td class="acc-who">${name(m)}</td>
           <td class="num">${can && gs.length ? `<select data-g-move="${esc(m.id)}" title="Put in a group" aria-label="Put ${esc(m.name)} in a group">${options(gs, "", "Put in a group…")}</select>` : ""}</td></tr>`).join("")}</tbody></table>`
-          : `<div class="faint" style="padding:4px 14px 14px">Every ${esc(o.one)} is in a group.</div>`}</div>`;
+          : `<div class="faint" style="padding:4px 14px 14px">${(o.members || []).length ? `Every ${esc(o.one)} is in a group.` : `There are no ${esc(o.what)} yet.`}</div>`}</div>`;
     } else {
       const own = (o.members || []).filter((m) => (o.assign || {})[m.id] === g.id);
       const inSub = c[g.id] - own.length;

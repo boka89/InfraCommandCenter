@@ -141,7 +141,7 @@
       <dt>Probe</dt><dd>${esc(x.probe || "http")}${code ? ` · HTTP ${code}` : ""}${d != null ? ` · ${ms(d)}` : ""}</dd>
       <dt>TLS</dt><dd>${x.tls === "self-signed" ? "self-signed (expiry not monitored)" : tls != null && tls > 0 ? `${Math.floor(tls / 86400)} days left` : "—"}</dd>
       <dt>Priority</dt><dd>${esc(x.priority || "default")}</dd></dl></div>
-      <div class="card"><div class="title"><h2>Now</h2></div>${st.why.length ? `<div class="banner">${esc(st.why.join(" · "))}</div>` : `<div class="alert-ok">${dot(st.s)} ${st.s === "up" ? "Healthy" : esc(st.s)}</div>`}</div></div>`;
+      <div class="card"><div class="title"><h2>Now</h2></div>${st.why.length ? `<div class="banner ${st.s === "down" ? "bad" : ""}">${esc(st.why.join(" · "))}</div>` : st.s === "up" ? `<div class="alert-ok">${dot("up")} Healthy</div>` : `<div class="faint">${dot(st.s)} ${st.s === "unknown" ? "No data yet" : esc(st.s)}</div>`}</div></div>`;
   }
   function metrics(it, node, p) {
     const rng = RANGES.some((r) => r[0] === p.r) ? p.r : "6h", c = C.charts[`${it.id}|${rng}`];
@@ -178,7 +178,7 @@
   function endpointPage(p, it) {  /* BYOD endpoint (endpoints.js): details + certificates/RADIUS */
     const tab = p.t === "radius" ? "radius" : "details";
     const tabs = [["details", "Details"], ["radius", "Certificates &amp; RADIUS"]];
-    return `<div class="crumbs"><a href="#/endpoints">Inventory › Endpoints</a></div>
+    return `<div class="crumbs"><a href="#/endpoints">Policy › Endpoints</a></div>
       <div class="ic-head">${dot(it.status === "enrolled" ? "up" : "unknown", it.status)}<h1>${esc(it.name)}</h1>${it.site ? sitePill(it.site) : ""}<span class="pill">endpoint</span>
         <span class="pill ${it.status === "enrolled" ? "ok" : "idle"}">${it.status === "enrolled" ? "enrolled" : "waiting"}</span></div>
       <div class="tabs">${tabs.map(([t, l]) => `<a href="#/item?id=${encodeURIComponent(it.id)}${t === "details" ? "" : `&t=${t}`}" class="${t === tab ? "on" : ""}">${l}</a>`).join("")}</div>

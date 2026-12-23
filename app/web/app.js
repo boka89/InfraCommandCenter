@@ -85,18 +85,19 @@ function alertLevel(a) {
   return a.s === "down" ? 2 : 1;
 }
 /* no answer is not good news: can ICC see the state of things at all?
- * "wait" = first load, "off" = no metrics backend configured, "down" = the backend stopped answering (older results are
+ * "wait" = first load, "off" = no metrics backend configured, "empty" = it answers but has nothing yet, "down" = the backend stopped answering (older results are
  * kept for 5 minutes, see loadMetrics), "" = fine */
 const CORE_Q = ["probe", "pveUp", "k8sReady", "winUp"];
 function blind() {
   if (!(ICC().features || {}).metrics) return "off";
   if (!S.updated) return "wait";
   const lost = CORE_Q.filter((k) => (S.m.failedKeys || []).includes(k) && Date.now() - ((S.m.at || {})[k] || 0) >= 300000);
-  return lost.length ? "down" : "";
+  if (lost.length) return "down";
+  return CORE_Q.some((k) => (S.m[k] || []).length) ? "" : "empty";
 }
 const lastSeen = () => { const t = Math.max(0, ...CORE_Q.map((k) => (S.m.at || {})[k] || 0)); return t ? `Last answer ${fmtTime(t)}.` : ""; };
 const BLIND = { wait: ["Checking…", "Waiting for the first metrics."], off: ["Not monitored", "No metrics backend is configured (ICC_METRICS_URL), so ICC cannot tell whether anything is down."],
-  down: ["Unknown", "The metrics backend does not answer, so ICC cannot tell whether anything is down."], none: ["No data", "None of these items reports its state yet."] };
+  down: ["Unknown", "The metrics backend does not answer, so ICC cannot tell whether anything is down."], empty: ["No data yet", "The metrics backend answers but has no results yet, so ICC cannot tell whether anything is down. A new installation needs a minute or two."], none: ["No data", "None of these items reports its state yet."] };
 const unkChip = (b) => `<span class="lvl lu" title="${esc(BLIND[b][1])}"><i>?</i>${esc(BLIND[b][0])}</span>`;
 /* "" when at least one of the items has a known state, otherwise why nothing is known */
 const unseen = (nodes, svcs) => blind() || (nodes.some((n) => nodeStatus(n).s !== "unknown") || svcs.some((x) => svcStatus(x).s !== "unknown") ? "" : "none");
@@ -116,6 +117,7 @@ const pct = (v) => (v == null || isNaN(v) ? "—" : `${Math.round(v * 100)}%`);
 const gib = (b) => (b == null ? "—" : b >= 1024 ** 4 ? `${(b / 1024 ** 4).toFixed(2)} TiB` : `${(b / 1024 ** 3).toFixed(1)} GiB`);
 const dur = (s) => { if (s == null) return "—"; const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600); return d ? `${d}d ${h}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`; };
 const ms = (s) => (s == null ? "" : `${Math.round(s * 1000)} ms`);
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const siteName = (id) => (S.invAll || S.inv).sites.find((s) => s.id === id)?.name || id;
 /* ---- global site scope (sidebar selector): every page, KPI, alarm, task and change follows it ---- */
 /* scope = a node of the hierarchy Region > Site > Building > Floor (or all) */
@@ -190,7 +192,7 @@ const docLink = (p, label = "Docs") => {
 
 /* ---------------- data ---------------- */
 async function promq(expr) {
-  const r = await fetch(`/api/vm/api/v1/query?query=${encodeURIComponent(expr)}`);
+  const r = await fetch(`/api/vm/api/v1/query?query=${encodeURIComponent(expr)}`, { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error(`${r.status} ${expr}`);
   return (await r.json()).data.result;
 }
@@ -511,7 +513,7 @@ function statTiles(stats) {
 }
 function trim(html, n) { const d = document.createElement("div"); d.innerHTML = html; const t = d.textContent; return t.length <= n ? html : esc(t.slice(0, n)) + "…"; }
 
-PAGES.inventory = (params) => {
+PAGES.inventory = (params, title = "Devices") => {
   const f = S.f; f.site = S.site;
   const inv = S.inv, q = f.q.toLowerCase();
   const rows = inv.nodes.filter((n) => (f.site === "all" || n.site === f.site) && (f.type === "all" || n.type === f.type))
@@ -547,7 +549,7 @@ PAGES.inventory = (params) => {
     const li = (r) => { const k = kids(r.n.id); return `<li><span class="n" data-node="${esc(r.n.id)}">${dot(r.st.s)}${logoImg(r.n.logo, "lg xs")}<b>${esc(r.n.name)}</b><span class="faint">${esc(typeName(r.n.type))} · ${esc(r.n.role || "")}</span></span>${k.length ? `<ul class="tree">${k.map(li).join("")}</ul>` : ""}</li>`; };
     return inv.sites.filter((s) => f.site === "all" || s.id === f.site).map((s) => `<div class="card" style="margin-bottom:14px"><h2>${sitePill(s.id)} ${esc(s.title)}</h2><ul class="tree root">${roots.filter((r) => r.n.site === s.id).map(li).join("")}</ul></div>`).join("");
   };
-  return `${(() => { const c = counts(inv.nodes, nodeStatus); return hero("Inventory", "Every host, guest and device — live state from Proxmox, Kubernetes, windows_exporter and probes.", [[inv.nodes.length, "nodes"], [c.up, "up"], [c.down + c.warn, "alarms"], [c.stopped, "stopped (expected)"], [inv.nodes.filter((n) => ["physical", "nas"].includes(n.type)).length, "physical / NAS"], [inv.nodes.filter((n) => ["vm", "k3s", "lxc", "container"].includes(n.type)).length, "VMs & containers"], [d.unknown.length, "not in inventory"]]); })()}
+  return `${(() => { const c = counts(inv.nodes, nodeStatus); return hero(title, "Every host, guest and device — live state from Proxmox, Kubernetes, windows_exporter and probes.", [[inv.nodes.length, "nodes"], [c.up, "up"], [c.down + c.warn, "alarms"], [c.stopped, "stopped (expected)"], [inv.nodes.filter((n) => ["physical", "nas"].includes(n.type)).length, "physical / NAS"], [inv.nodes.filter((n) => ["vm", "k3s", "lxc", "container"].includes(n.type)).length, "VMs & containers"], [d.unknown.length, "not in inventory"]]); })()}
   ${d.unknown.length ? `<div class="banner">${lvlChip(1, "")} ${d.unknown.length} Proxmox guest(s) are not in the inventory: ${d.unknown.map((g) => `<code>${esc(g.name)}</code> (${esc(g.id)} on ${esc(g.node)})`).join(", ")}</div>` : ""}
   <div class="filters">
     <input type="search" id="q" aria-label="Search devices" placeholder="Search name, IP, role…" value="${esc(f.q)}">
@@ -591,7 +593,7 @@ PAGES.monitoring = () => {
   const siteSeg = pubSites.length > 1 ? `<div class="seg site-seg">${pubSites.map((v) => `<button data-gsite="${esc(v)}" class="${S.gsite === v ? "on" : ""}">${esc(v ? siteName(v) : "All")}</button>`).join("")}</div>` : "";
   const up = S.m.up || [], probes = S.m.probe || [], win = S.m.winUp || [];
   const metricsOn = (ICC().features || {}).metrics;
-  const head = hero("Monitoring", g.url ? `Live Grafana dashboards without login. Open <a href="${esc(g.url)}" target="_blank" rel="noopener" style="color:#fff;text-decoration:underline">Grafana</a> for everything else.`
+  const head = hero("Dashboards", g.url ? `Live Grafana dashboards without login. Open <a href="${esc(g.url)}" target="_blank" rel="noopener" style="color:#fff;text-decoration:underline">Grafana</a> for everything else.`
     : metricsOn ? "Probe and scrape health from the metrics backend. Add Grafana under <code>grafana:</code> in inventory.yaml to embed dashboards here." : "No metrics backend is configured (ICC_METRICS_URL). Bring your own Prometheus / VictoriaMetrics or enable the bundled one.",
     [[allPubs.length, "live dashboards"], [`${up.filter((x) => x.v === 1).length}/${up.length}`, "scrape targets up"], [`${probes.filter((x) => x.v === 1).length}/${probes.length}`, "probes OK"], win.length ? [`${win.filter((x) => x.v === 1).length}/${win.length}`, "Windows hosts"] : null, [dashes.length + pubs.length, "Grafana links"]]);
   const probeList = () => { const inv = S.invAll, nm = (id) => (inv.nodes.find((n) => n.id === id) || inv.services.find((x) => x.id === id) || {}).name || id;
@@ -744,7 +746,8 @@ PAGES.changelog = () => {
 /* ---------------- drawer ---------------- */
 const incSummary = (al) => {
   const inc = incidents(al), info = al.length - inc.length;
-  if (blind() === "down" || blind() === "off") return BLIND[blind()][1];
+  if (blind() && !al.length) return BLIND[blind()][1];
+  if (blind() === "down") return BLIND.down[1];
   if (!al.length) return "No incidents. Everything that is monitored is healthy.";
   return `${inc.length ? `${inc.length} open incident${inc.length === 1 ? "" : "s"}, highest ${INC[levelOf(al)]}.` : "No incidents."}${info ? ` ${info} notice${info === 1 ? "" : "s"} without priority.` : ""}`;
 };
@@ -781,7 +784,7 @@ document.addEventListener("click", async (e) => {
   S.saBusy = false; render();
 });
 const _invRaw = PAGES.inventory;
-PAGES.topology = (p) => { S.f.view = "tree"; return _invRaw(p); };
+PAGES.topology = (p) => { S.f.view = "tree"; return _invRaw(p, "Topology"); };
 PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
 PAGES.config = () => (window.configPage ? window.configPage() : "");
 PAGES.networks = () => (window.networksPage ? window.networksPage() : "");
@@ -790,7 +793,7 @@ PAGES.endpoints = (p) => (window.endpointsPage ? window.endpointsPage(p) : "");
 /* the other Policy pages are defined in files that load after app.js: delegate at render time, the group
    wrapper below captures PAGES[r] at load and would otherwise freeze on undefined */
 PAGES.netdev = (p) => (window.netdevPage ? window.netdevPage(p) : "");
-for (const v of ["rules", "nas", "log", "ca", "certs"]) PAGES[v] = (p, _v = v) => (window.policyPage ? window.policyPage(_v) : "");
+for (const v of ["rules", "nas", "log", "ca", "certs"]) PAGES[v] = (_p, _v = v) => (window.policyPage ? window.policyPage(_v) : "");
 /* menu groups: Overview = overview/alarms, Design = sites/config, Inventory = what exists + how it is doing (devices, services,
    kubernetes, topology, networks, dashboards; one page per item at #/item), Changelog = changes/admin activity */
 PAGES.devices = PAGES.inventory;
@@ -852,7 +855,7 @@ function alarmAction(a) {
   if (job) return `<a class="btn ghost sm busy" ${open(job)}>${icon("hermes")}${esc(AGENT())} ${esc(job.status)} · open</a>`;
   const last = (S.hermes || []).find((x) => x.kind === "alarm" && x.alarm && x.alarm.key === a.key);
   const down = S.hHealth && !S.hHealth.ok;
-  return `${last ? `<a class="btn ghost sm" ${open(last)} title="Last ${esc(AGENT())} run on this alarm: diagnosis, fix and result">Last run</a>` : ""}<button class="ghost sm" data-fix="${esc(a.key)}" ${down ? 'disabled title="Hermes is not reachable"' : 'title="Hermes checks the alarm, finds the cause and fixes it if safe; otherwise it adds a Planner task"'}>${icon("play")}Check &amp; fix</button>`;
+  return `${last ? `<a class="btn ghost sm" ${open(last)} title="Last ${esc(AGENT())} run on this alarm: diagnosis, fix and result">Last run</a>` : ""}<button class="ghost sm" data-fix="${esc(a.key)}" ${down ? 'disabled title="${esc(AGENT())} is not reachable"' : 'title="It checks the alarm, finds the cause and fixes it if safe; otherwise it adds a Planner task"'}>${icon("play")}Check &amp; fix</button>`;
 }
 function closeDrawer() { $("#drawer").hidden = true; }
 document.addEventListener("click", (e) => { if (e.target.closest('#drawer a[href^="#/hermes"]')) closeDrawer(); }, true);
@@ -862,7 +865,8 @@ function route() {
   const [path, qs] = (location.hash.slice(2) || "").split("?");
   const name = PAGES[path] ? path : "overview";
   const params = Object.fromEntries(new URLSearchParams(qs || ""));
-  document.querySelectorAll("#nav a").forEach((a) => { const on = a.dataset.r === (GROUP_OF[name] || name); a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const epItem = name === "item" && params.id && !(S.invAll || S.inv).nodes.concat((S.invAll || S.inv).services).some((x) => x.id === params.id); // an endpoint's page belongs to Policy
+  document.querySelectorAll("#nav a").forEach((a) => { const on = a.dataset.r === (epItem ? "policy" : GROUP_OF[name] || name); a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   const nav = $("#nav"), on = nav && nav.querySelector("a.active"); // phones: the menu is one row, keep the open page in sight
   if (on && nav.scrollWidth > nav.clientWidth && nav.dataset.at !== on.dataset.r) { nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; nav.dataset.at = on.dataset.r; }
   return { name, params };
@@ -875,7 +879,13 @@ function render(keepFocus = false) {
   if (r.params.site && r.params.site !== S.site) { S.scope = { k: "site", id: r.params.site }; localStorage.setItem("scope", JSON.stringify(S.scope)); scopeInv(); history.replaceState(null, "", location.hash.split("?")[0]); }
   renderSiteSel();
   const focus = keepFocus && document.activeElement && document.activeElement.id === "q" ? document.activeElement.selectionStart : null;
+  const oldTabs = $("#app .tabs"), tabsAt = oldTabs ? oldTabs.scrollLeft : 0;
   $("#app").innerHTML = PAGES[r.name](r.params);
+  const tb = $("#app .tabs"), ton = tb && tb.querySelector(".on"); // phones: the tab bar scrolls sideways, keep the open tab in sight
+  if (ton && tb.scrollWidth > tb.clientWidth) {
+    tb.scrollLeft = tabsAt;
+    if (ton.offsetLeft < tb.offsetLeft + tb.scrollLeft || ton.offsetLeft + ton.offsetWidth > tb.offsetLeft + tb.scrollLeft + tb.clientWidth) tb.scrollLeft = ton.offsetLeft - tb.offsetLeft - (tb.clientWidth - ton.offsetWidth) / 2;
+  }
   if (focus !== null) { const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(focus, focus); } }
   const al = alerts();
   { const lv = levelOf(al), inc = incidents(al).length, dk = unseen(S.inv.nodes, S.inv.services);
@@ -987,7 +997,7 @@ function paintSaveBar() {
   const dirty = ed.dirty(), busy = ed.busy();
   if (dirty && SB.msg) SB.msg = "";
   const state = busy ? "Saving…" : SB.err ? `Not saved: ${SB.err}` : dirty ? (ed.label ? ed.label() : "Unsaved changes") : SB.msg || "No unsaved changes";
-  el.classList.toggle("dirty", dirty); el.classList.toggle("err", !!SB.err && !busy); el.classList.toggle("msg", !!SB.msg || busy);
+  el.classList.toggle("dirty", dirty); el.classList.toggle("err", !!SB.err && !busy); el.classList.toggle("note", !!SB.msg || busy);
   const st = el.querySelector(".sb-state"); st.title = state; st.lastElementChild.textContent = state;
   el.querySelector(".sb-dot").hidden = !dirty || busy;
   el.querySelector("[data-sb-discard]").hidden = !dirty || busy;

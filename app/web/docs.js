@@ -113,8 +113,9 @@
       try {
         const m = await loadMermaid();
         m.initialize({ startOnLoad: false, securityLevel: "strict", theme: document.documentElement.dataset.theme === "dark" ? "dark" : "default", fontFamily: "Lato, system-ui, sans-serif" });
-        await m.run({ nodes: el.querySelectorAll("pre.mermaid:not([data-processed])") });
-      } catch (e) { console.warn("mermaid", e); }
+        if (!el.isConnected) return; // the page was left while the library loaded
+        await m.run({ nodes: el.querySelectorAll("pre.mermaid:not([data-processed])"), suppressErrors: true });
+      } catch (e) { if (el.isConnected) console.warn("mermaid", e); }
     }
     if (r.params.a && r.params.a !== afterRender.last) { const t = document.getElementById(r.params.a); if (t) t.scrollIntoView({ block: "start" }); afterRender.last = r.params.a; }
     else if (!r.params.a) afterRender.last = null;
