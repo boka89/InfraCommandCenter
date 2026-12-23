@@ -16,6 +16,7 @@ A second homelab test, this time with real network access: a virtual switch and 
 - Networks: a DHCP range without `enabled: true` counts as on, and `end` is accepted for `stop`. Before, the page said "DHCP off".
 - RADIUS Logs show names of policy sets, rules and profiles instead of their ids, and dates stay on one line.
 - Endpoint pages of MAC-only devices say "MAB", not "waiting".
+- Onboarding page: the certificate file can be downloaded again (3 times in 5 minutes) when a phone loses the first download, and the Wi-Fi values name the CA certificate as the phone shows it.
 - The numbers on the Policy pages say that they count certificates.
 - Docs: K3s with two RADIUS servers needs two node labels, and which node gets which.
 

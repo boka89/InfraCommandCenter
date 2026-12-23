@@ -46,7 +46,7 @@
   const btn = (id, label) => `<button class="primary ob-go" id="${id}" ${O.busy ? "disabled" : ""}>${O.busy ? "Working…" : label}</button>`;
   const kv = (rows) => `<dl class="kv ob-kv">${rows.filter((r) => r[1]).map(([k, v]) => `<dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd>`).join("")}</dl>`;
   function wifiValues(i, extra) {
-    return kv([["Network (SSID)", i.ssid], ["EAP method", "TLS"], ["CA certificate", `${i.org} Root CA (installed with the file)`],
+    return kv([["Network (SSID)", i.ssid], ["EAP method", "TLS"], ["CA certificate", O.plat === "android" ? `${i.endpoint.id} (from the same file)` : `${i.rootName || i.org + " Root CA"} (in the same file)`],
       ["Domain / server name", i.serverName], ["Identity", i.endpoint.id], ["User certificate", i.endpoint.id], ...(extra || [])]);
   }
 
@@ -69,7 +69,7 @@
       return `<p>Download a small PowerShell script that gets this computer a machine certificate and sets up ${net}${i.wired ? " and the wired network" : ""}.</p>${btn("ob-win", "Download the script")}`;
     }
     if (d && d.action === "p12") return `<p>The certificate file <span class="mono">${esc(i.endpoint.id)}.p12</span> is downloading. Its password, which you need in a minute:</p>
-        <div class="ob-pw mono" id="ob-pw">${esc(d.password)}</div><p class="faint">Shown only here and only now. Keep this page open until you are done.</p>
+        <div class="ob-pw mono" id="ob-pw">${esc(d.password)}</div><p class="faint">Shown only here and only now. Keep this page open until you are done. No file? <a href="${esc(d.url)}" download>Download again</a>.</p>
         ${p === "android" ? steps(["Open <b>Settings › Security &amp; privacy › More security settings › Encryption &amp; credentials › Install a certificate › Wi-Fi certificate</b> (the path differs a little per phone; search Settings for <i>certificate</i>).",
           `Pick the downloaded file, enter the password above and name it <b>${esc(i.endpoint.id)}</b>.`, `Open Wi-Fi, tap ${net} and enter:`]) + wifiValues(i)
           : steps(["Import the file into your system's certificate store or network manager, with the password above.", "Create the network connection with these values:"]) + wifiValues(i)

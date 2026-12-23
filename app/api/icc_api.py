@@ -2094,7 +2094,8 @@ def onboard_public(action, b):
                 "wired": cfg["wired"], "help": cfg["help"], "serverName": icc_radius.SERVER_NAME, "expires": st.get("expires", ""),
                 "scep": icc_onboard.scep_enabled(), "scepStarted": st.get("scepStarted", False),
                 "platforms": {k: v for k, v in icc_onboard.PLATFORMS.items() if k in icc_onboard.ONBOARD_PLATFORMS},
-                "rootSha256": icc_onboard.thumb(root.decode(), "sha256") if root else "", "certDays": cfg["certDays"]}
+                "rootSha256": icc_onboard.thumb(root.decode(), "sha256") if root else "",
+                "rootName": icc_onboard.root_name(root.decode()) if root else "", "certDays": cfg["certDays"]}
     if not icc_pki.configured():
         raise RuntimeError("The certificate authority is not configured.")
     root, inter = _ca_pems()
@@ -2128,7 +2129,7 @@ def onboard_public(action, b):
         pw = icc_onboard.password()
         pem, p12 = icc_pki.keygen(eid, icc_onboard.endpoint_sans(eid), pw, cfg["certDays"], legacy=True)
         onboard_record(eid, pem, "p12")
-        t = icc_onboard.ticket(f"{eid}.p12", "application/x-pkcs12", p12)
+        t = icc_onboard.ticket(f"{eid}.p12", "application/x-pkcs12", p12, uses=3)  # a phone browser may ask, block or lose the first download
         return {"url": "/papi/onboard/dl/" + t, "password": pw, "identity": eid, "serverName": server, "ssid": cfg["ssid"],
                 "rootUrl": "/pki/root.crt"}
     raise ValueError("action")
