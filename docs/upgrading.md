@@ -1,13 +1,13 @@
 # Upgrading
 
-ICC is alpha: minor versions can change configuration or behaviour. Read the [changelog](../CHANGELOG.md) for every version between yours and the target before upgrading. Only the latest release gets fixes ([SECURITY.md](../SECURITY.md)).
+ICC is beta: minor versions can change configuration or behaviour. Read the [changelog](../CHANGELOG.md) for every version between yours and the target before upgrading. Only the latest release gets fixes ([SECURITY.md](../SECURITY.md)).
 
 ## Versions and pinning
 
 | Artifact | Tags | Pin in production |
 |---|---|---|
-| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.6.1-beta` |
-| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.6.1-beta` |
+| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.7.0-beta` |
+| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.7.0-beta` |
 | Git tag | `vX.Y.Z-beta` (earlier `vX.Y.Z-alpha`) | for installs from a checkout or Argo CD `targetRevision` |
 
 The chart's `image.tag` defaults to its `appVersion`, so pinning the chart version pins the image. If you set `image.tag` explicitly, change it together with the chart version. Do not run `main`, `alpha` or `beta` in production: the version would change on every restart.
@@ -65,3 +65,4 @@ A rollback keeps the data volume (chat JSON files, `jobs.json`, `audit.jsonl`); 
 | 0.5.2 | Required for auto-approval with current Hermes Agent versions |
 | 0.6.0 | Optional PKI, RADIUS and endpoint onboarding (off unless `pki.enabled` / `radius.enabled`, [radius-pki.md](radius-pki.md)); new config files `radius.yaml`, `radius-devices.yaml`, `endpoints.yaml`, `netgroups.yaml`, `cert-templates.yaml`, `pki/certs/`. Pages that edit configuration now have one Save button (bottom right) and ask before you leave unsaved changes |
 | 0.6.1 | NAS shared secrets can be typed on Policy › Network devices (kept on the data volume, not in Git); the NAS Secret keeps working. If you typed a real secret into the older "RADIUS secret" (key name) field, it is in `radius.yaml` and its Git history: type it again as the shared secret (that resets the key name) and consider changing it on the device |
+| 0.7.0 | **Roles.** Until you save rules on the Access page everybody who can sign in stays an administrator with AI access, as before; the page shows a warning. Give your admin group *Administrator* first, then lower *Everyone else* ([access.md](access.md)). `groups` and `users` in an existing `access.yaml` are read as rules. **AI chats are private** to the person who started them. **Alarms** of P1 and P2 are now sent to `ICC_NOTIFY_URL` if you have set it; `ICC_ALERTS=false` switches that off ([monitoring.md](monitoring.md#alarms-without-a-browser)). **`/healthz`** now fails when the API hangs. Behind your own reverse proxy set `ICC_TRUSTED_PROXIES` (chart: `trustedProxies`), so the sign-in lockout sees the real client address |

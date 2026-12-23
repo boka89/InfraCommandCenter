@@ -20,9 +20,9 @@ jobs:
       - name: Python dependencies
         run: pip install pyyaml==6.0.2 ldap3==2.9.1 markdown==3.11.3 pymdown-extensions==13.1.2
       - name: Python syntax
-        run: python -m py_compile app/api/icc_api.py app/api/icc_docs.py app/api/icc_pki.py app/api/icc_onboard.py app/api/icc_radius.py app/api/icc_radius_policy.py app/api/icc_radius_agent.py docker/render_nginx.py tests/*.py
+        run: python -m py_compile app/api/*.py docker/render_nginx.py tests/*.py
       - name: JavaScript syntax
-        run: for f in app/web/*.js app/web/onboard/*.js; do node --check "$f"; done
+        run: for f in app/web/*.js app/web/onboard/*.js tests/*.js; do node --check "$f"; done
       - name: API smoke test (local sign-in, OIDC with a mock IdP, planner, settings, activity)
         run: python tests/smoke_test.py
       - name: Run follow test
@@ -31,6 +31,19 @@ jobs:
         run: python tests/repo_sync_test.py
       - name: Agent access sync test (Discord allow-list, toolsets, status report)
         run: python tests/access_sync_test.py
+      - name: Access test (roles, AI access, directory view; real OpenLDAP)
+        run: |
+          sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q slapd ldap-utils nginx-light
+          sudo systemctl stop slapd nginx || true
+          sudo aa-teardown || true  # slapd's AppArmor profile only allows the packaged paths
+          ICC_ACCESS_TEST_REQUIRE=1 python tests/access_test.py
+      - name: Operations test (alarms, lockout, slow Git remote, health check, backup and restore)
+        run: python tests/ops_test.py
+      - name: UI test (browser, keyboard, phone layout, security headers through nginx)
+        run: |
+          npm install --no-save --no-package-lock playwright@1 && npx playwright install --with-deps chromium
+          ICC_UI_TEST_REQUIRE=1 python tests/ui_test.py
+          rm -rf /tmp/nginx
       - name: PKI test (fake step-ca, issue, keygen, revoke, CRL)
         run: python tests/pki_test.py
       - name: Policy groups test (endpoint and network device groups, signing templates)
@@ -53,7 +66,7 @@ jobs:
         run: bash -n scripts/icc_pki_init.sh && sh -n charts/infra-command-center/files/radius/run.sh
       - name: nginx config renders
         run: |
-          ICC_METRICS_URL=http://vm:8428 ICC_DOCS_URL=https://docs.example.com ICC_GRAFANA_URL=https://grafana.example.com python docker/render_nginx.py
+          ICC_METRICS_URL=http://vm:8428 ICC_DOCS_URL=https://docs.example.com ICC_GRAFANA_URL=https://grafana.example.com ICC_TRUSTED_PROXIES='10.0.0.0/8, 192.168.0.0/16' python docker/render_nginx.py
           docker run --rm -v /tmp/nginx:/tmp/nginx nginx:1.27-alpine nginx -t -c /tmp/nginx/nginx.conf
           ICC_PKI_URL=https://localhost:9000 ICC_PKI_SCEP_PROVISIONER=icc-scep ICC_PKI_ROOT_FILE=/etc/ssl/cert.pem python docker/render_nginx.py
           grep -q 'location ~ ^/scep/icc' /tmp/nginx/nginx.conf
@@ -74,6 +87,9 @@ jobs:
           helm template t charts/infra-command-center > /dev/null
           helm template t charts/infra-command-center --set ingress.enabled=true --set ai.deploy.enabled=true \
             --set vaultwarden.enabled=true --set "auth.providers={local,ldap,oidc}" --set auth.oidc.existingSecret=o > /dev/null
+          helm template t charts/infra-command-center --set ingress.enabled=true --set alerts.webhook.existingSecret=w \
+            --set "alerts.email.to={ops@example.com}" --set alerts.email.host=smtp.example.com --set alerts.email.existingSecret=m > /tmp/alerts.yaml
+          grep -q 'ICC_ALERT_WEBHOOK_URL' /tmp/alerts.yaml && grep -q 'ICC_SMTP_PASSWORD' /tmp/alerts.yaml && grep -q 'ICC_TRUSTED_PROXIES' /tmp/alerts.yaml
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b | grep -q 'name: t-icc-ca'
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b \
             --set radius.enabled=true --set radius.nasSecret=n --set publicUrl=https://icc.example.com | grep -q 'name: t-icc-radius-1'

@@ -42,6 +42,27 @@ Your blackbox exporter needs modules named `http`, `tcp` and `icmp` (see `deploy
 
 Link inventory nodes to series with `pve:`, `k8s:` and `win:`. Series with a `site` label are attributed to that site. Cluster-wide series without one go to `kubernetes.site` in `icc.yaml`.
 
+## When the metrics are missing
+
+If the metrics backend does not answer for 5 minutes, or is not configured, ICC shows *Unknown* or *Not monitored*
+instead of *All OK*.
+
+## Alarms without a browser
+
+ICC checks the same alarms on the server every minute and reports each one once when it starts and once when it ends.
+An alarm must be there in two checks in a row, so a single lost probe is silent. If the metrics backend itself stops
+answering for 5 minutes, that is reported too, and open alarms are kept.
+
+| Channel | Setting |
+|---|---|
+| Chat (Discord, Slack, Mattermost, Teams) | `ICC_ALERT_WEBHOOK_URL` (chart: `alerts.webhook.existingSecret`, key `url`) |
+| E-mail | `ICC_ALERT_EMAIL_TO`, `ICC_SMTP_*` (chart: `alerts.email`) |
+| Hermes webhook | `ICC_NOTIFY_URL`, `ICC_NOTIFY_SECRET` (chart: `ai.notify`) |
+
+By default P1 and P2 are reported (`ICC_ALERT_MIN_PRIORITY`). A message that cannot be delivered is tried again.
+**Overview › Alarms › Notifications** shows the channels and has a *Send a test* button. ICC cannot report that ICC
+itself is down: let your monitoring check `https://<icc>/healthz`.
+
 ## Kubernetes scraping
 
 `monitoring.victoriametrics.kubernetes.enabled: true` gives the bundled VictoriaMetrics a ServiceAccount with
