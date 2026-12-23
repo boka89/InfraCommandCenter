@@ -469,6 +469,7 @@ PAGES.overview = () => {
         <div class="kpi"><b>${pods.Running ?? "—"}</b><span>pods running</span></div>
         <div class="kpi"><b>${(S.m.lh || []).filter((v) => v.v === 1).length}/${(S.m.lh || []).length}</b><span>volumes healthy</span></div>
       </div>
+      ${inv.nodes.filter((n) => n.k8s).map((n) => [n, nodeLive(n)]).filter(([, l]) => l && l.mem != null).slice(0, 6).map(([n, l]) => meter(`${esc(n.name)} RAM`, l.mem, l.cpu != null ? `· CPU ${pct(l.cpu)}` : "")).join("")}
       ${apps.length ? `<h3 style="margin-top:14px">ArgoCD</h3>
       <div class="chips">${apps.map((a) => `<span class="pill ${a.health === "Healthy" && a.sync === "Synced" ? "ok" : a.health === "Degraded" ? "bad" : "warn"}" title="${esc(a.sync)} / ${esc(a.health)}">${esc(a.name)}</span>`).join("")}</div>` : ""}
     </div>
@@ -477,14 +478,9 @@ PAGES.overview = () => {
   <div class="hero">
     <h1>${esc((ICC().instance || {}).name || "Infra Command Center")}${scopeNote()}</h1>
     <p>${S.site === "all" ? `${inv.sites.length} site${inv.sites.length === 1 ? "" : "s"}, one view: inventory, live health, monitoring, plans and changes.` : esc([inv.sites[0].title, inv.sites[0].summary].filter(Boolean).join(" — "))}</p>
-    <div class="stats">
-      <div><b>${inv.nodes.length}</b><span>nodes</span></div>
-      <div><b>${inv.services.length}</b><span>services</span></div>
-      <div><b>${nc.up + sc.up}</b><span>healthy</span></div>
-      <div><b>${al.filter((a) => a.s === "down").length}</b><span>down</span></div>
-      <div><b>${al.filter((a) => a.s === "warn").length}</b><span>warnings</span></div>
-      ${apps.length && (!k8sSite() || inSiteStrict(k8sSite())) ? `<div><b>${apps.length}</b><span>ArgoCD apps</span></div>` : ""}
-    </div>
+    ${statTiles([[inv.nodes.length, "nodes", "#/devices"], [inv.services.length, "services", "#/services"], [nc.up + sc.up, "healthy"],
+      [al.filter((a) => a.s === "down").length, "down", "#/alarms"], [al.filter((a) => a.s === "warn").length, "warnings", "#/alarms"],
+      apps.length && (!k8sSite() || inSiteStrict(k8sSite())) && [apps.length, "ArgoCD apps", "#/k8s"]])}
   </div>
   ${blindBanner()}
   <div class="wmap">${inv.sites.map(siteCard).join("")}</div>
@@ -504,7 +500,14 @@ ${ovCap()}${ovK8s()}
 };
 function hero(title, sub, stats) {
   return `<div class="hero"><h1>${title}${scopeNote()}</h1><p>${sub}</p>
-    <div class="stats">${stats.filter(Boolean).map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("")}</div></div>`;
+    ${statTiles(stats)}</div>`;
+}
+/* key figures: [value, label, link]. A figure that counts trouble is coloured only when it is not zero. */
+const TROUBLE = [[/^(down|alarms|p1\b.*|failed|rejected|overdue|expired|revoked)$/i, "bad"], [/^(warnings?|p2\b.*|waiting on people|expir\w+ .*|not in inventory|unknown)$/i, "warn"]];
+function statTiles(stats) {
+  return `<div class="stats">${stats.filter(Boolean).map(([v, l, href]) => {
+    const t = String(v) === "0" ? "zero" : (TROUBLE.find(([re]) => re.test(l)) || [])[1] || "", tag = href ? "a" : "div";
+    return `<${tag} class="stat ${t}"${href ? ` href="${href}"` : ""}><b>${v}</b><span>${l}</span></${tag}>`; }).join("")}</div>`;
 }
 function trim(html, n) { const d = document.createElement("div"); d.innerHTML = html; const t = d.textContent; return t.length <= n ? html : esc(t.slice(0, n)) + "…"; }
 
@@ -749,7 +752,7 @@ PAGES.alarms = () => {
   const al = alerts(), lv = levelOf(al), n = (r) => al.filter((a) => alertLevel(a) === r).length;
   return `${hero("Alarms", `Everything monitored that is down or degraded right now, highest priority first. ${incSummary(al)}`, [[lv ? PNAME[lv] : "—", "highest priority"], [n(3), "P1 critical"], [n(2), "P2 high"], [n(1), "P3 low"], [n(0), "no priority"]])}
   ${blindBanner()}
-  <div class="card">${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row">${a.id ? `<a href="#/item?id=${encodeURIComponent(a.id)}&t=alarms"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`}${sitePill(a.site)}<span class="sp"></span>${lvlChip(alertLevel(a)) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}${since(a)}</div></div></li>`).join("")}</ul>` : blind() ? `<div class="empty">${esc(BLIND[blind()][1])} ${esc(lastSeen())}</div>` : `<div class="alert-ok">${dot("up")} No incidents. Everything that is monitored is healthy.</div>`}
+  <div class="card">${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row">${a.id ? `<a href="#/item?id=${encodeURIComponent(a.id)}&t=alarms"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`}${sitePill(a.site)}<span class="sp"></span>${(alertLevel(a) > 0 && lvlChip(alertLevel(a))) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}${since(a)}</div></div></li>`).join("")}</ul>` : blind() ? `<div class="empty">${esc(BLIND[blind()][1])} ${esc(lastSeen())}</div>` : `<div class="alert-ok">${dot("up")} No incidents. Everything that is monitored is healthy.</div>`}
   <p class="faint" style="margin:12px 0 0;font-size:12px">${esc(AGENT())}'s diagnosis, fix and result for every <b>Check &amp; fix</b> are in <a href="#/hermes?f=alarms">Hermes › Alarms</a>. P1 critical: act now (outage) · P2 high: act today (something down, redundancy lost) · P3 low: plan a fix (degraded). Set <code>priority: P1 | P2 | P3 | none</code> on an inventory item to override.</p></div>
   ${alertCard()}`;
 };
@@ -860,6 +863,8 @@ function route() {
   const name = PAGES[path] ? path : "overview";
   const params = Object.fromEntries(new URLSearchParams(qs || ""));
   document.querySelectorAll("#nav a").forEach((a) => { const on = a.dataset.r === (GROUP_OF[name] || name); a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const nav = $("#nav"), on = nav && nav.querySelector("a.active"); // phones: the menu is one row, keep the open page in sight
+  if (on && nav.scrollWidth > nav.clientWidth && nav.dataset.at !== on.dataset.r) { nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; nav.dataset.at = on.dataset.r; }
   return { name, params };
 }
 let current = null;
@@ -875,7 +880,7 @@ function render(keepFocus = false) {
   const al = alerts();
   { const lv = levelOf(al), inc = incidents(al).length, dk = unseen(S.inv.nodes, S.inv.services);
     document.body.classList.toggle("blind", dk === "down");
-    $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="${esc(dk ? BLIND[dk][1] : "Overview › Alarms")}" aria-label="Alarms: ${esc(inc ? `${inc} open` : dk ? BLIND[dk][0] : "all OK")}">${lv ? lvlChip(lv, "") : dk ? '<span class="lvl lu"><i>?</i></span>' : dot("up")}<span>${dk && !inc ? esc(dk === "down" ? "Unknown · no metrics" : BLIND[dk][0]) : inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}${dk === "down" ? " · partly unknown" : ""}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
+    $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="${esc(dk ? BLIND[dk][1] : "Overview › Alarms")}" aria-label="Alarms: ${esc(inc ? `${inc} open` : dk ? BLIND[dk][0] : "all OK")}">${lv ? lvlChip(lv, "") : dk ? '<span class="lvl lu"><i>?</i></span>' : dot("up")}<span class="hb-tx">${dk && !inc ? esc(dk === "down" ? "Unknown · no metrics" : BLIND[dk][0]) : inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}${dk === "down" ? " · partly unknown" : ""}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
   const ver = $("#icc-ver"); if (ver && ICC().version) ver.textContent = `InfraCommandCenter v${ICC().version}`;
   $("#updated").textContent = S.updated ? `Updated ${fmtTime(S.updated)}${S.m.failed ? ` · ${S.m.failed} queries failed` : ""}` : "";
   if (r.name === "docs" && window.ICCDocs) window.ICCDocs.afterRender();
