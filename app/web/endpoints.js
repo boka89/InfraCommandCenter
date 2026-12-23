@@ -216,7 +216,7 @@
       <dt>Certificate</dt><dd>${it.activeCerts ? `${it.activeCerts} active, until ${esc(day(it.notAfter))}` : "none active"}</dd><dt>Onboarding</dt><dd>${linkCell(it)}</dd>
       <dt>Added</dt><dd>${esc(day(it.createdAt))} by ${esc(it.createdBy || "")}</dd></dl>
       <div class="acc-add">${actions(it, d)}</div>${X.ed === it.id ? editForm(it, d) : ""}
-      <p class="muted acc-note">A new link re-enrolls the device (new phone, expiring certificate): the older certificate is revoked once the new one is issued.</p></div>`;
+      <p class="muted acc-note">${it.status === "mab" ? "This device logs in with its MAC address. A link is only needed if it should get a certificate (EAP-TLS) instead." : "A new link re-enrolls the device (new phone, expiring certificate): the older certificate is revoked once the new one is issued."}</p></div>`;
   }
 
   /* group tree events (shared component, groups.js): the pending state lives in X.g until Save commits it */

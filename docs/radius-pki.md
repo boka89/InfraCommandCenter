@@ -166,7 +166,15 @@ radius:
     loadBalancerIPs: [10.10.0.61, 10.10.0.62]   # one fixed address per RADIUS server (MetalLB, k3s ServiceLB)
 ```
 
-**One node only (K3s with its built-in ServiceLB):** both RADIUS Services want port 1812 on the same node, so the second one stays `pending`. Set `radius.replicas: 1`, or give each server its own node with the node label `svccontroller.k3s.cattle.io/lbpool`, or use MetalLB with two addresses.
+**One node only (K3s with its built-in ServiceLB):** both RADIUS Services want port 1812 on the same node, so the second one stays `pending`. Set `radius.replicas: 1`, or use MetalLB with two addresses, or give each server its own node. For that, label the nodes **before** the install (each RADIUS pod answers only on its own node, so pool `<release>-radius-0` belongs on the node that runs pod `<release>-radius-0`):
+
+```bash
+kubectl label node node-a svccontroller.k3s.cattle.io/enablelb=true svccontroller.k3s.cattle.io/lbpool=icc-radius-0
+kubectl label node node-b svccontroller.k3s.cattle.io/enablelb=true svccontroller.k3s.cattle.io/lbpool=icc-radius-1
+kubectl -n icc get pods -o wide -l app.kubernetes.io/component=radius   # does each pod run on the node of its pool?
+```
+
+Both labels are needed: `lbpool` alone does nothing. Once one node has `enablelb`, ServiceLB uses only labelled nodes, so give the node of your ingress (Traefik) the label too.
 
 The chart adds a `<release>-radius` StatefulSet (2 pods, spread over nodes, PodDisruptionBudget 1), one UDP Service per pod (1812/1813, `externalTrafficPolicy: Local` so FreeRADIUS sees the NAS's real address, which the shared secret is matched on), a ConfigMap with the FreeRADIUS configuration and a generated token Secret for ICC and the agents. The agents' metrics (`icc_radius_logins_total`, `icc_radius_bundle_age_seconds`, `icc_radius_crl_seconds_to_next_update`, `icc_radius_server_cert_seconds_left`) are on port 9812 of the headless `<release>-radius` Service. Image: `freeradius/freeradius-server:3.2.11` (`radius.image`); the agent runs from the ICC image.
 

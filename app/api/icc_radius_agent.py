@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -285,6 +286,39 @@ def _event(d, req, extra=None):
         S["accepts" if d["decision"] == "accept" else "rejects"] += 1
 
 
+# lines FreeRADIUS only writes to its log: the request never reaches the policy, so nobody would see it in ICC
+_NOTICES = [
+    (re.compile(r"from unknown client (\S+) port"), "unknown",
+     "RADIUS request from {ip}, which is not a NAS client: add it under Policy \u203a Network devices with its shared secret."),
+    (re.compile(r"packet from (\S+) with invalid (?:Message|Request)[- ]Authenticator"), "secret",
+     "Wrong shared secret: {nas} signs its requests with another secret than the one stored in ICC."),
+]
+_noticed = {}
+
+
+def notice(line, now=None):
+    """turn a FreeRADIUS log line about a refused NAS into an event, at most one per NAS and problem in 5 minutes"""
+    now = now or time.time()
+    for rx, kind, text in _NOTICES:
+        m = rx.search(line)
+        if not m:
+            continue
+        ip = m.group(1)
+        if now - _noticed.get((kind, ip), 0) < 300:
+            return None
+        if len(_noticed) > 1000:
+            _noticed.clear()
+        _noticed[(kind, ip)] = now
+        cm = re.search(r"\(from client ([^)\s]+)\)", line)
+        nas = cm.group(1) if cm else ""
+        ev = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "decision": "reject", "method": "nas", "nas": nas or ip,
+              "reason": text.format(ip=ip, nas=nas or ip)}
+        with _lock:
+            _events.append(ev)
+        return ev
+    return None
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -344,6 +378,9 @@ class H(BaseHTTPRequestHandler):
                     # several values of one attribute (Cisco-AVPair psk-mode + psk) are added, not overwritten
                     out["reply:" + k] = {"op": "+=", "value": v} if isinstance(v, list) else v
             return self.send(200, out)
+        if self.path == "/log":  # from run.sh: log lines about NAS requests that were dropped before any policy
+            notice(str(req.get("line") or "")[:500])
+            return self.send(204, b"")
         if self.path == "/failed":
             m = request_method(req)
             why = attr(req, "Module-Failure-Message") or ("EAP-TLS failed before a policy decision (certificate not trusted, or TLS error)." if m == "eap-tls"
@@ -367,6 +404,8 @@ def serve(addr, decisions):
 
 
 def main():
+    # PID 1 in the container: without a handler SIGTERM is ignored and the pod only stops after the 30 s grace period
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     if not tok():
         log("ICC_RADIUS_AGENT_TOKEN(_FILE) is not set; ICC will refuse the bundle")
     os.makedirs(RUN, exist_ok=True)

@@ -33,7 +33,7 @@ import icc_tls
 
 icc_tls.install()
 
-VERSION = os.environ.get("ICC_VERSION", "0.7.1-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.7.2-beta")
 E = os.environ.get
 
 
@@ -1702,9 +1702,12 @@ def radius_test(b):
         device = str(b.get("device") or "")
         if device not in bundle["devices"]:
             raise ValueError("Pick a device.")
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        valid = any(c.get("device") == device and c.get("status") == "active" and str(c.get("notAfter") or "") > now for c in bundle["certs"].values())
         fake = "f" * 40
         bundle["certs"][fake] = {"device": device, "status": "active", "notAfter": "9999-12-31T00:00:00Z", "kind": "client"}
         d = icc_radius_policy.decide(bundle, {"method": "eap-tls", "serial": fake, "nas": nas, "ssid": ssid})
+        d["validCert"] = valid  # the rule is for a valid certificate; without one the real login is refused
     d.pop("serial", None)
     if "Tunnel-Password" in d["reply"]:  # the tester shows where a PSK goes, not the PSK
         d["reply"] = {k: (["psk-mode=ascii", "psk=••••••••"] if k == "Cisco-AVPair" else "••••••••") if k in ("Cisco-AVPair", "Aruba-MPSK-Passphrase", "Tunnel-Password") else v

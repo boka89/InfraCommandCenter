@@ -9,7 +9,7 @@ ICC_RADIUS_TEST_REQUIRE=1 (CI).
 
     python3 tests/radius_test.py
 """
-import http.server, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "api"))
@@ -17,6 +17,7 @@ import yaml  # noqa: E402
 import pki_test as P  # noqa: E402
 import icc_radius_policy as pol  # noqa: E402
 import icc_radius  # noqa: E402
+import icc_radius_agent  # noqa: E402
 
 ROOT = P.ROOT
 PORT, CA_PORT = P.PORT, P.CA_PORT
@@ -96,6 +97,9 @@ def unit():
     check("unit: MAB, identity group via parent group", r["decision"] == "accept" and r["method"] == "mab" and r["device"] == "printer"
           and r["rule"] == "iot" and r["reply"]["Tunnel-Private-Group-Id"] == "40", r)
     check("unit: MAB needs user name = MAC", mab("3c:22:fb:00:00:01", user="bob")["decision"] == "reject")
+    icc_radius_agent.notice("Error: Ignoring request to auth address * port 1812 bound to server default from unknown client 10.0.0.9 port 4 proto udp", 1000)
+    check("unit: repeated notices are sent once in 5 minutes", icc_radius_agent.notice("from unknown client 10.0.0.9 port 5 proto udp", 1200) is None
+          and icc_radius_agent.notice("from unknown client 10.0.0.9 port 6 proto udp", 1400) and not icc_radius_agent.notice("Info: Ready to process requests"))
     check("unit: MAB unknown MAC rejected", "unknown MAC" in mab("3c:22:fb:00:00:99")["reason"])
     r = mab("3c:22:fb:00:00:99", "Guest")
     check("unit: unknown MAC continues in a set that allows it", r["decision"] == "accept" and r["policySet"] == "guest" and r["rule"] == "unknown", r)
@@ -434,9 +438,19 @@ def main():
             call("POST", "/papi/radius/device", {"device": "pve01-hq", "enabled": False})
             time.sleep(7)
             check("EAP-TLS: policy change applies without restart", not eapol(tmp, "pve01b", *certs["pve01-hq"][:2], ca)[0])
-            time.sleep(6)
+            st, t1, _ = call("POST", "/papi/radius/test", {"method": "eap-tls", "device": "dc01-hq"})
+            st, t2, _ = call("POST", "/papi/radius/test", {"method": "eap-tls", "device": "pve01-hq"})
+            check("rule test: says when the device has no valid certificate", t1.get("validCert") is False and t2.get("validCert") is True, (t1, t2))
+            # requests FreeRADIUS drops before any policy (0.7.1: only in the container log): wrong secret, unknown NAS
+            radclient(AUTH_PORT, {"User-Name": "x", "Calling-Station-Id": "3c22fb000001"}, "not-the-secret")
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+                u.bind(("127.0.0.9", 0))
+                u.sendto(b"\x01\x07\x00\x17" + b"\x11" * 16 + b"\x01\x03x", ("127.0.0.1", AUTH_PORT))
+            time.sleep(7)
             st, v, _ = call("GET", "/papi/radius")
             evs = v.get("events") or []
+            check("a wrong shared secret shows up in ICC", any(e["reason"].startswith("Wrong shared secret") and e["nas"] == "ap01-hq" for e in evs), evs[:4])
+            check("an unknown NAS shows up in ICC", any("127.0.0.9, which is not a NAS client" in e["reason"] for e in evs), evs[:4])
             check("login events reach ICC", any(e.get("device") == "pve01-hq" and e["decision"] == "accept" and e.get("vlan") == "20" for e in evs)
                   and any(e.get("device") == "dc01-hq" and "revoked" in e["reason"].lower() for e in evs)
                   and any(e["decision"] == "reject" and not e.get("device") for e in evs), evs[:8])

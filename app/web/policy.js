@@ -147,7 +147,7 @@
     if (!P.data) { load(); return hero(TITLE[v] || "Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
     const d = P.data, n = (s) => d.certs.filter((c) => c.state === s).length;
     return hero(TITLE[v] || "Policy", "Network access: RADIUS policy sets for EAP-TLS, MAB and iPSK (who may log in, on which VLAN, with which PSK), the certificate authority, every device certificate and the revocation list.",
-      [[n("active"), "active"], [d.certs.filter(soon).length, "expire in 30 days"], [n("revoked"), "revoked"]]) +
+      [[n("active"), "valid certificates"], [d.certs.filter(soon).length, "certificates expire in 30 days"], [n("revoked"), "revoked certificates"]]) +
       (d.configured ? "" : '<div class="acc-err">The CA is reachable but ICC has no provisioner key: certificates cannot be issued or revoked (pki.provisionerSecret).</div>') +
       (d.canManage ? "" : '<div class="card pki-note">You can view certificates; issuing and revoking is limited to PKI administrators.</div>') +
       msgs() + (v === "certs" ? certsView(d) : v === "ca" ? caView(d) : window.ICCRadius.view(v));

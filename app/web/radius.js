@@ -58,7 +58,7 @@
     try {
       R.data = await papi("POST", "/radius/save", { sections });
       R.sets = clone(R.data.policySets); R.profs = clone(custom(R.data)); R.defs = clone(R.data.defaults); R.edit = "";
-      R.note = "Saved. The RADIUS servers apply it within a few seconds.";
+      R.note = "Saved. The RADIUS servers apply it within about 15 seconds.";
     } catch (e) { R.err = e.message; }
     R.busy = ""; rerender();
     return R.err;
@@ -237,7 +237,7 @@
           : `<input list="rr-devs" id="rr-t-dev" placeholder="Device or endpoint id" value="${esc(t.device || "")}"><datalist id="rr-devs">${Object.entries(d.devices || {}).map(([id, v]) => `<option value="${esc(id)}">${esc(v.name)}</option>`).join("")}</datalist>`}
         <select id="rr-t-nas"><option value="">any NAS</option>${(d.nasClients || []).map((n) => `<option ${t.nas === n.device ? "selected" : ""}>${esc(n.device)}</option>`).join("")}</select>
         <input id="rr-t-ssid" placeholder="SSID (Wi-Fi)" value="${esc(t.ssid || "")}" style="max-width:160px"><button class="sm" type="submit">${R.busy === "test" ? "…" : "Test"}</button></form>
-      ${r ? `<div style="margin-top:10px">${decPill(r.decision)} ${esc(r.reason)}${r.device ? ` <span class="faint">device <a href="#/item?id=${encodeURIComponent(r.device)}&t=radius">${esc(r.device)}</a></span>` : ""}
+      ${r ? `<div style="margin-top:10px">${decPill(r.decision)} ${esc(r.reason)}${r.device ? ` <span class="faint">device <a href="#/item?id=${encodeURIComponent(r.device)}&t=radius">${esc(r.device)}</a></span>` : ""}${r.validCert === false ? ' <span class="bad-text">This device has no valid certificate now, so its real login is refused.</span>' : ""}
         ${Object.keys(r.reply || {}).length ? `<pre class="mono sub ise-reply">${esc(Object.entries(r.reply).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((x) => `${k} = ${x}`)).join("\n"))}</pre>` : ""}</div>`
         : `<p class="muted acc-note">EAP-TLS: as if the device showed a valid certificate. MAB: as if a switch or controller asked for this MAC.</p>`}</div>`;
   }
@@ -276,12 +276,30 @@
   }
 
   /* ---------- live log ---------- */
+  // the log stores ids; show the names of the saved policy (the id when the set, rule or profile is gone)
+  const polPath = (e) => {
+    const d = R.data || {}, nm = (l, id) => { const x = (l || []).find((y) => y.id === id); return (x && x.name) || id; };
+    const s = (d.policySets || []).find((x) => x.id === e.policySet);
+    return [e.policySet && nm(d.policySets, e.policySet), (e.rule || e.policy) && nm(s && s.rules, e.rule || e.policy), e.profile && nm(d.profiles, e.profile)].filter(Boolean).join(" › ");
+  };
+  // a refused device tries again every minute: one row with a count (newest first, so the row shows the last try)
+  const grouped = (rows) => {
+    const seen = new Map(), out = [];
+    for (const e of rows) {
+      const k = e.decision === "accept" ? "" : [e.reason, e.mac, e.device, e.cn, e.nas, e.ssid].join("|");
+      if (k && seen.has(k)) { const g = seen.get(k); g.n++; g.first = e.at; continue; }
+      const g = { ...e, n: 1 };
+      if (k) seen.set(k, g);
+      out.push(g);
+    }
+    return out;
+  };
   const evTable = (rows, cols) => `<table class="tbl acc-tbl"><thead><tr><th>Time</th><th>Result</th>${cols.includes("device") ? "<th>Identity</th>" : ""}<th>Method</th><th>Policy</th><th>Reason</th><th>NAS · SSID</th><th>Client MAC</th><th>VLAN</th>${cols.includes("agent") ? "<th>Server</th>" : ""}</tr></thead><tbody>
-    ${rows.map((e) => `<tr><td class="faint">${esc(when(e.at))}</td><td>${decPill(e.decision)}</td>
-      ${cols.includes("device") ? `<td>${e.device ? `<a href="#/item?id=${encodeURIComponent(e.device)}&t=radius">${esc(e.device)}</a>` : `<span class="faint">${esc(e.cn || e.mac || "unknown")}</span>`}</td>` : ""}
-      <td>${esc(METHOD[e.method] || e.method || "EAP-TLS")}</td><td class="faint">${esc([e.policySet, e.rule || e.policy, e.profile].filter(Boolean).join(" › "))}</td>
-      <td>${esc(e.reason || "")}</td><td class="faint">${esc([e.nas, e.ssid].filter(Boolean).join(" · "))}</td><td class="mono faint">${esc(e.mac || "")}</td><td>${esc(e.vlan || "")}</td>
-      ${cols.includes("agent") ? `<td class="mono faint">${esc(e.agent || "")}</td>` : ""}</tr>`).join("") || `<tr><td colspan="10" class="faint">No logins yet.</td></tr>`}</tbody></table>`;
+    ${grouped(rows).map((e) => `<tr><td class="faint nowrap">${esc(when(e.at))}</td><td class="nowrap">${decPill(e.decision)}${e.n > 1 ? ` <span class="faint" title="Same request ${e.n} times since ${esc(when(e.first))}">×${e.n}</span>` : ""}</td>
+      ${cols.includes("device") ? `<td>${e.device ? `<a href="#/item?id=${encodeURIComponent(e.device)}&t=radius">${esc(e.device)}</a>` : `<span class="faint">${esc(e.cn || e.mac || (e.method === "nas" ? "—" : "unknown"))}</span>`}</td>` : ""}
+      <td>${esc(METHOD[e.method] || (e.method === "nas" ? "—" : e.method) || "EAP-TLS")}</td><td class="faint">${esc(polPath(e))}</td>
+      <td style="min-width:200px">${esc(e.reason || "")}</td><td class="faint">${esc([e.nas, e.ssid].filter(Boolean).join(" · "))}</td><td class="mono faint">${esc(e.mac || "")}</td><td>${esc(e.vlan || "")}</td>
+      ${cols.includes("agent") ? `<td class="mono faint nowrap">${esc(e.agent || "")}</td>` : ""}</tr>`).join("") || `<tr><td colspan="10" class="faint">No logins yet.</td></tr>`}</tbody></table>`;
   function logView(d) {
     const q = R.lq.toLowerCase();
     const rows = (d.events || []).filter((e) => (R.ld === "all" || e.decision === R.ld) && (!q || [e.device, e.reason, e.nas, e.ssid, e.mac, e.cn, e.policy, e.rule, e.profile, e.method].join(" ").toLowerCase().includes(q)));
@@ -311,12 +329,12 @@
       R.test = d.device.mac ? { method: "mab", device: it.id, mac: d.device.mac } : { method: "eap-tls", device: it.id };
       setTimeout(test, 0);
     }
-    return `<div style="margin-top:14px">${msgs()}</div><div class="card"><div class="title"><h2>RADIUS settings</h2>${eff ? `${decPill(eff.decision)}` : ""}</div>
+    return `<div style="margin-top:14px">${msgs()}</div><div class="card"><div class="title"><h2>RADIUS settings</h2>${eff ? decPill(eff.validCert === false ? "reject" : eff.decision) : ""}</div>
         <form class="acc-add" data-rd-form="${esc(it.id)}">
           <label class="pill"><input type="checkbox" id="rd-en" ${s.enabled ? "checked" : ""} ${d.canManage ? "" : "disabled"}> RADIUS logins allowed</label>
           <select id="rd-pol" ${d.canManage ? "" : "disabled"}><option value="">Follow the policy sets</option>${d.profiles.map((p) => `<option value="${esc(p.id)}" ${s.profile === p.id ? "selected" : ""}>Always: ${esc(p.name || p.id)}</option>`).join("")}</select>
           <input id="rd-vlan" inputmode="numeric" placeholder="VLAN override" value="${esc(s.vlan || "")}" style="max-width:150px" ${d.canManage ? "" : "disabled"}></form>
-        <p class="muted acc-note">${d.device.mac ? `MAC <span class="mono">${esc(d.device.mac)}</span> (MAB). ` : ""}${eff ? `Today (${esc(METHOD[eff.method] || "")}): ${esc(eff.reason)}${eff.reply && eff.reply["Tunnel-Private-Group-Id"] ? ` VLAN ${esc(eff.reply["Tunnel-Private-Group-Id"])}.` : ""}` : "Checking which rule applies…"} <a href="#/rules">Policy Sets</a></p></div>
+        <p class="muted acc-note">${d.device.mac ? `MAC <span class="mono">${esc(d.device.mac)}</span> (MAB). ` : ""}${eff ? `${eff.validCert === false ? "No valid certificate: every EAP-TLS login is refused. With a certificate" : "Today"} (${esc(METHOD[eff.method] || "")}): ${esc(eff.reason)}${eff.reply && eff.reply["Tunnel-Private-Group-Id"] ? ` VLAN ${esc(eff.reply["Tunnel-Private-Group-Id"])}.` : ""}` : "Checking which rule applies…"} <a href="#/rules">Policy Sets</a></p></div>
       ${d.agent ? `<div class="card" style="margin-top:14px"><div class="title"><h2>Server certificate</h2>
           <button class="ghost sm" data-rad-renew="${esc(d.agent.name)}" ${R.busy ? "disabled" : ""} title="Have this RADIUS pod re-key itself and get a new certificate">${R.busy === "renew" ? "Renewing…" : "Renew now"}</button></div>
           <dl class="kv"><dt>Valid until</dt><dd>${esc((d.agent.serverCertNotAfter || "").slice(0, 10) || "—")}</dd><dt>Server</dt><dd class="mono">${esc(d.agent.name)}</dd><dt>Online</dt><dd>${d.agent.online ? "yes" : "no"}</dd></dl></div>` : ""}
@@ -334,7 +352,7 @@
   }
   async function saveDevice(id) {
     R.busy = "device"; R.err = ""; rerender();
-    try { R.dev[id] = await papi("POST", "/radius/device", { device: id, ...R.devForm[id] }); R.devForm[id] = clone(R.dev[id].device.settings); R.test = {}; R.testRes = null; R.note = "Saved. The RADIUS servers apply it within a few seconds."; }
+    try { R.dev[id] = await papi("POST", "/radius/device", { device: id, ...R.devForm[id] }); R.devForm[id] = clone(R.dev[id].device.settings); R.test = {}; R.testRes = null; R.note = "Saved. The RADIUS servers apply it within about 15 seconds."; }
     catch (e) { R.err = e.message; }
     R.busy = ""; rerender();
     return R.err;

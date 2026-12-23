@@ -152,9 +152,20 @@ def _live_net(live, n):
     return next((x for x in lans if x.get("name") == n.get("name")), None)
 
 
+def _dhcp(n):
+    """the DHCP range of a planned network. A range alone means DHCP is on; "end" is accepted for "stop"."""
+    d = n.get("dhcp")
+    d = dict(d) if isinstance(d, dict) else {}
+    if d.get("end") and not d.get("stop"):
+        d["stop"] = d.pop("end")
+    if "enabled" not in d and d.get("start") and d.get("stop"):
+        d["enabled"] = True
+    return d
+
+
 def _want(n):
     """the UniFi fields the plan prescribes"""
-    net, gw, d = _net(n.get("subnet")), n.get("gateway"), n.get("dhcp") or {}
+    net, gw, d = _net(n.get("subnet")), n.get("gateway"), _dhcp(n)
     w = {"name": n.get("name"), "vlan": int(n.get("vlan") or 0)}
     if net:
         w["ip_subnet"] = f"{gw or next(net.hosts())}/{net.prefixlen}"
@@ -197,7 +208,7 @@ def build(plan, inventory_nodes):
         x = _live_net(live, n) if not live["error"] else None
         if x:
             used_live.add((c.get("id"), x.get("_id")))
-        d = n.get("dhcp") or {}
+        d = _dhcp(n)
         ds, de = (_ip(d.get("start")), _ip(d.get("stop"))) if d.get("enabled") else (None, None)  # no pool when DHCP is off
         drift = []
         if x:
