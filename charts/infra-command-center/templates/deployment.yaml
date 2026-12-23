@@ -14,7 +14,7 @@ spec:
     metadata:
       labels: {{- include "icc.selector" . | nindent 8 }}
       annotations:
-        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "alerts" "trustedProxies" "extraEnv" "publicUrl" "pki" "radius") | sha256sum }}
+        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "alerts" "trustedProxies" "trustedCA" "extraEnv" "publicUrl" "pki" "radius") | sha256sum }}
     spec:
       # Kubernetes would inject ICC_PORT=tcp://... etc. for a Service named "icc": keep the ICC_* namespace clean
       enableServiceLinks: false
@@ -127,6 +127,9 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if .Values.trustedCA.configMap }}
+            - {name: ICC_CA_FILE, value: {{ printf "/etc/icc/ca/%s" .Values.trustedCA.key | quote }}}
+            {{- end }}
             - {name: ICC_METRICS_URL, value: {{ include "icc.metricsUrl" . | quote }}}
             - {name: ICC_GRAFANA_URL, value: {{ include "icc.grafanaUrl" . | quote }}}
             - {name: ICC_DOCS_URL, value: {{ .Values.docs.url | quote }}}
@@ -181,6 +184,9 @@ spec:
             {{- if and (has "ldap" .Values.auth.providers) .Values.auth.ldap.caConfigMap }}
             - {name: ldap-ca, mountPath: /etc/icc/ldap, readOnly: true}
             {{- end }}
+            {{- if .Values.trustedCA.configMap }}
+            - {name: trusted-ca, mountPath: /etc/icc/ca, readOnly: true}
+            {{- end }}
             {{- if .Values.pki.enabled }}
             - {name: pki-root, mountPath: /etc/icc/pki, readOnly: true}
             - {name: pki-provisioner, mountPath: /etc/icc/pki-provisioner, readOnly: true}
@@ -193,6 +199,10 @@ spec:
         {{- with .Values.auth.local.usersSecret }}
         - name: users
           secret: {secretName: {{ . }}}
+        {{- end }}
+        {{- with .Values.trustedCA.configMap }}
+        - name: trusted-ca
+          configMap: {name: {{ . }}}
         {{- end }}
         {{- if .Values.pki.enabled }}
         - name: pki-root

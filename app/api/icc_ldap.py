@@ -11,6 +11,8 @@ import ssl
 import threading
 import time
 
+import icc_tls
+
 E = os.environ.get
 URLS = E("ICC_LDAP_URLS", "").split()
 MODE = E("ICC_LDAP_MODE", "ad")                  # ad (bind as user@domain) | search (service bind + search)
@@ -50,6 +52,8 @@ def _esc(v):
 
 def _server(url):
     from ldap3 import Server, Tls
+    from ldap3.core import tls as ldap3_tls
+    ldap3_tls.create_default_context = icc_tls.context
     tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=CA or None, valid_names=TLS_NAMES or None)
     return Server(url, use_ssl=url.startswith("ldaps://"), tls=tls, connect_timeout=5)
 

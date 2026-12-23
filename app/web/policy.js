@@ -140,12 +140,13 @@
   }
 
   /* one Policy page body; the tabs bar comes from the menu group in app.js */
+  const TITLE = { rules: "RADIUS policy", nas: "Network devices", log: "RADIUS Logs", ca: "Certificate authority", certs: "Certificates" };
   function policyBody(v) {
-    if (!enabled()) return hero("Policy", "RADIUS policies and the certificate authority for EAP-TLS.", []) +
+    if (!enabled()) return hero(TITLE[v] || "Policy", "RADIUS policies and the certificate authority for EAP-TLS.", []) +
       `<div class="card"><div class="empty">The certificate authority is not enabled. Create it with <span class="mono">scripts/icc_pki_init.sh</span> and set <span class="mono">pki.enabled</span> in the Helm values (docs/radius-pki.md).</div></div>`;
-    if (!P.data) { load(); return hero("Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
+    if (!P.data) { load(); return hero(TITLE[v] || "Policy", "", []) + `<div class="card"><div class="empty">${P.err ? esc(P.err) : "Loading…"}</div></div>`; }
     const d = P.data, n = (s) => d.certs.filter((c) => c.state === s).length;
-    return hero("Policy", "Network access: RADIUS policy sets for EAP-TLS, MAB and iPSK (who may log in, on which VLAN, with which PSK), the certificate authority, every device certificate and the revocation list.",
+    return hero(TITLE[v] || "Policy", "Network access: RADIUS policy sets for EAP-TLS, MAB and iPSK (who may log in, on which VLAN, with which PSK), the certificate authority, every device certificate and the revocation list.",
       [[n("active"), "active"], [d.certs.filter(soon).length, "expire in 30 days"], [n("revoked"), "revoked"]]) +
       (d.configured ? "" : '<div class="acc-err">The CA is reachable but ICC has no provisioner key: certificates cannot be issued or revoked (pki.provisionerSecret).</div>') +
       (d.canManage ? "" : '<div class="card pki-note">You can view certificates; issuing and revoking is limited to PKI administrators.</div>') +

@@ -1,4 +1,6 @@
 name: Image + chart
+# A release needs no tag from anyone: when the version in Chart.yaml (appVersion) reaches main and has no tag yet, this
+# workflow builds it, publishes the chart and makes the tag with the GitHub release. Pushing a v* tag still works.
 on:
   push:
     branches: [main]
@@ -12,8 +14,36 @@ permissions:
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/infracommandcenter
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: v
+        run: |
+          set -euo pipefail
+          chart=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' charts/infra-command-center/Chart.yaml)
+          [[ "$chart" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]] || { echo "no appVersion in Chart.yaml: '$chart'"; exit 1; }
+          release=false version="$chart"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            release=true version="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tags=$(git ls-remote --tags origin "refs/tags/v$chart")   # an error stops here instead of looking like "no tag"
+            [[ -n "$tags" ]] || release=true
+          fi
+          build="$version"; $release || build="$version+${GITHUB_SHA::7}"
+          printf 'release=%s\nversion=%s\nbuild=%s\n' "$release" "$version" "$build" | tee -a "$GITHUB_OUTPUT"
+
   image:
+    needs: plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,10 +54,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Version
-        id: v
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"; else echo "version=0.7.0-beta+${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -35,23 +61,24 @@ jobs:
           tags: |
             type=ref,event=branch
             type=sha,prefix=sha-
-            type=semver,pattern={{version}}
-            type=raw,value=alpha,enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-alpha') }}
-            type=raw,value=beta,enable=${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-beta') }}
+            type=raw,value=${{ needs.plan.outputs.version }},enable=${{ needs.plan.outputs.release }}
+            type=raw,value=alpha,enable=${{ needs.plan.outputs.release == 'true' && contains(needs.plan.outputs.version, '-alpha') }}
+            type=raw,value=beta,enable=${{ needs.plan.outputs.release == 'true' && contains(needs.plan.outputs.version, '-beta') }}
+            type=raw,value=latest,enable=${{ needs.plan.outputs.release == 'true' && !contains(needs.plan.outputs.version, '-') }}
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: ICC_VERSION=${{ steps.v.outputs.version }}
+          build-args: ICC_VERSION=${{ needs.plan.outputs.build }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
   chart:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: image
+    if: needs.plan.outputs.release == 'true'
+    needs: [plan, image]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,8 +91,9 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.plan.outputs.version }}
         run: |
           # alpha tags are pre-releases; beta (and later) releases are full releases, the latest one shows on the repo page
-          pre=""; [[ "$GITHUB_REF_NAME" == *-alpha* ]] && pre="--prerelease"
-          gh release create "$GITHUB_REF_NAME" dist/*.tgz --title "ICC $GITHUB_REF_NAME" $pre \
+          pre=""; [[ "$TAG" == *-alpha* ]] && pre="--prerelease"
+          gh release create "$TAG" dist/*.tgz --target "$GITHUB_SHA" --title "ICC $TAG" $pre \
             --notes-file <(awk '/^## /{n++} n==1' CHANGELOG.md)

@@ -86,7 +86,7 @@ def effective(cfg, login, groups, breakglass=False):
     if hits:
         best = max(hits, key=lambda r: rank(r["role"]))
         return {"role": best["role"], "ai": any(r["ai"] for r in hits), "why": "Group " + ", ".join(cn(r["name"]) for r in hits), "by": "group"}
-    return {"role": cfg["default"]["role"], "ai": cfg["default"]["ai"], "why": "Default", "by": "default"}
+    return {"role": cfg["default"]["role"], "ai": cfg["default"]["ai"], "why": "Everyone else", "by": "default"}
 
 
 def validate(b, today, by, old):

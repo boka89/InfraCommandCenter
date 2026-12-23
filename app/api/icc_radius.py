@@ -161,6 +161,9 @@ def _name(v, fallback):
 def _match(m, keys, device_ids):
     m = m if isinstance(m, dict) else {}
     match = {k: _strs(m.get(k)) for k in keys if _strs(m.get(k))}
+    hole = next((k for k in keys if k in m and not match.get(k)), None)
+    if hole:  # dropping it would silently make the rule match everything
+        raise ValueError(f"The condition {hole} has no value. Choose one or remove the condition.")
     bad = [x for x in match.get("methods", []) if x not in pol.METHODS]
     if bad:
         raise ValueError(f"Authentication method {bad[0]}: EAP-TLS or MAB.")

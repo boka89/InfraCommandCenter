@@ -14,7 +14,7 @@ const KIND = { region: [icon("region"), "Region / country"], site: [icon("site")
 const STRUCT_PATH_ = () => repoFile("structure.yaml").path;
 const who = (h) => `<b>${esc(h.author.replace(/ via ICC$/, ""))}</b>${/ via ICC$/.test(h.author) ? ' <span class="pill">ICC</span>' : ""}${h.requestedBy ? ` <span class="faint">for ${esc(h.requestedBy.replace(/ via ICC$/, ""))}</span>` : ""}`;
 const histList = (rows) => (rows && rows.length ? `<ul class="list hist">${rows.map((h) => `<li><span class="when">${esc(fmtDT(h.date))}</span><div style="flex:1;min-width:0"><div>${esc(h.subject)}</div><div class="faint" style="font-size:12.5px">${who(h)} · <a href="${esc(h.url)}" target="_blank" rel="noopener" class="mono">${esc(h.sha)}${icon("external", "xs")}</a></div></div></li>`).join("")}</ul>` : '<div class="empty">No history.</div>');
-const editHint = (what) => `<div class="banner hint">${icon("hermes")}<span>${esc(what)} is configuration and is not edited here. Ask ${esc(AGENT())} in <a href="#/hermes">chat</a> (for example <i>“add a floor ‘1st floor’ to the main building”</i>) or change the file in the ${(S.cfg && S.cfg.repo) || (ICC().repo || {}).web ? `<a href="${esc((S.cfg && S.cfg.repo) || ICC().repo.web)}" target="_blank" rel="noopener">repository</a>` : "repository"}. Every change is a Git commit with its author.</span></div>`;
+const editHint = (what) => `<div class="banner hint">${icon("hermes")}<span>${esc(what)} is configuration and is not edited here. ${S.me && S.me.ai && (ICC().features || {}).hermes ? `Ask ${esc(AGENT())} in <a href="#/hermes">chat</a> (for example <i>“add a floor ‘1st floor’ to the main building”</i>) or change` : "Change"} the file in the ${(S.cfg && S.cfg.repo) || (ICC().repo || {}).web ? `<a href="${esc((S.cfg && S.cfg.repo) || ICC().repo.web)}" target="_blank" rel="noopener">repository</a>` : "repository"}. Every change is a Git commit with its author.</span></div>`;
 
 async function loadHist(path) {
   try { S.hist[path] = (await papi("GET", `/history?path=${encodeURIComponent(path)}`)).history; } catch (e) { S.hist[path] = { err: e.message }; }
@@ -32,13 +32,13 @@ window.sitesPage = () => {
   const nB = (bid) => inv.nodes.filter((n) => nodeBld(n) === bid).length;
   const nF = (ref) => inv.nodes.filter((n) => n.floor === ref).length;
   const nS = (sid) => inv.nodes.filter((n) => n.site === sid).length;
-  const row = (k, label, sub, count, depth, sk, sid) => `<div class="st-row d${depth}"><span class="sc-ic">${KIND[k][0]}</span><b>${esc(label)}</b>${sub ? `<span class="faint">${sub}</span>` : ""}<span class="sp"></span><span class="pill">${count} nodes</span><button class="ghost sm" data-sk="${sk}" data-sid="${esc(sid)}">Show</button></div>`;
+  const row = (k, label, sub, count, depth, sk, sid) => `<div class="st-row d${depth}"><span class="sc-ic">${KIND[k][0]}</span><b>${esc(label)}</b>${sub ? `<span class="faint">${sub}</span>` : ""}<span class="sp"></span><span class="pill">${plural(count, "node")}</span><button class="ghost sm" data-sk="${sk}" data-sid="${esc(sid)}">Show</button></div>`;
   let tree = "";
   for (const r of st.regions) {
     const rs = st.sites.filter((s) => s.region === r.id);
     tree += `<div class="st-region">${row("region", r.name, esc(r.notes || ""), rs.reduce((a, s) => a + nS(s.id), 0), 0, "region", r.id)}`;
     for (const s of rs) {
-      tree += row("site", s.name, `<span class="sw" style="background:${esc(s.color)}"></span>${esc(s.title || "")} · <span class="mono">${esc((s.subnets || []).join(", "))}</span>`, nS(s.id), 1, "site", s.id);
+      tree += row("site", s.name, `<span class="sw" style="background:${esc(s.color)}"></span>${[esc(s.title || ""), (s.subnets || []).length ? `<span class="mono">${esc(s.subnets.join(", "))}</span>` : ""].filter(Boolean).join(" · ")}`, nS(s.id), 1, "site", s.id);
       for (const b of s.buildings) {
         tree += row("building", b.name, esc(b.address || ""), nB(b.id), 2, "building", b.id);
         for (const f of b.floors) tree += row("floor", f.name, `<span class="mono">${esc(f.id)}</span>`, nF(`${b.id}/${f.id}`), 3, "floor", `${b.id}/${f.id}`);

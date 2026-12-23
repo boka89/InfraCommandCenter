@@ -159,6 +159,9 @@ def main():
         sets[-1] = dict(sets[-1], default="deny")
         st, r = call("POST", "/papi/radius/save", {"sections": {"profiles": [], "policySets": sets}})
         P.check("radius sections: profile removed with the rule that used it", st == 200 and not any(p["id"] == "staff" for p in r["profiles"]), (st, r if st != 200 else ""))
+        hole = dict(sets[-1], rules=[{"id": "r1", "name": "Office only", "enabled": True, "match": {"sites": []}, "profile": "permit"}])
+        st, e = call("POST", "/papi/radius/save", {"sections": {"policySets": sets[:-1] + [hole]}})
+        P.check("radius rule: a condition without a value -> 400, not a rule for everyone", st == 400 and "no value" in e.get("error", ""), (st, e))
         st, e = call("POST", "/papi/radius/save", {"sections": {"bogus": 1}})
         P.check("radius sections: unknown section -> 400", st == 400, (st, e))
     finally:

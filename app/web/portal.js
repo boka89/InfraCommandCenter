@@ -30,6 +30,12 @@ function mdBlock(s) { // multi-line output from Hermes: paragraphs, lists, code 
     p.split(/\n{2,}/).map((para) => {
       const lines = para.split("\n").filter((l) => l.trim() !== "");
       if (!lines.length) return "";
+      const at = lines.findIndex((l, k) => k && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(l) && l.includes("|") && lines[k - 1].includes("|"));
+      if (at > 0) { // a table, perhaps with text right above or below it
+        let end = at + 1; while (end < lines.length && lines[end].includes("|")) end++;
+        const cells = (l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => md(c.trim().replace(/\\\|/g, "|")));
+        return mdBlock(lines.slice(0, at - 1).join("\n")) + `<div class="md-tbl"><table><thead><tr>${cells(lines[at - 1]).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${lines.slice(at + 1, end).map((l) => `<tr>${cells(l).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` + mdBlock(lines.slice(end).join("\n"));
+      }
       if (lines.every((l) => /^\s*([-*•]|\d+\.)\s/.test(l))) return `<ul>${lines.map((l) => `<li>${md(l.replace(/^\s*([-*•]|\d+\.)\s/, ""))}</li>`).join("")}</ul>`;
       if (/^#{1,4}\s/.test(lines[0])) return `<h3>${md(lines[0].replace(/^#+\s/, ""))}</h3>${lines.slice(1).map(md).join("<br>")}`;
       return `<p>${lines.map(md).join("<br>")}</p>`;
@@ -48,7 +54,7 @@ async function loadTodoApi() {
     S.sections = d.sections;
     S.todo = d.tasks.map((t) => {
       const text = (t.title + " " + t.details).replace(/[`*]/g, "");
-      return { ...t, rawTitle: t.title, rawDetails: t.details, title: md(t.title), details: md(t.details), html: md(t.title) + (t.details ? " — " + md(t.details) : ""), text, site: siteOf(t.section, text) };
+      return { ...t, rawTitle: t.title, rawDetails: t.details, title: md(t.title), details: t.details.includes("\n") ? mdBlock(t.details) : md(t.details), html: md(t.title) + (t.details ? " — " + md(t.details.replace(/\s*\n\s*/g, " ")) : ""), text, site: siteOf(t.section, text) };
     });
     return true;
   } catch (_) { return false; }
@@ -223,9 +229,9 @@ openTask = function (i) { // eslint-disable-line no-global-assign
   const st = STATUS.find((s) => s[0] === t.status) || STATUS[0];
   const running = S.hermes.find((j) => j.kind === "task" && j.task && j.task.title === t.rawTitle && (j.status === "running" || j.status === "queued"));
   $("#drawer").innerHTML = `<button class="x" aria-label="Close" title="Close (Esc)">Close</button>
-    <div class="row" style="gap:6px;margin-bottom:8px">${prioPill(t)}${t.site ? sitePill(t.site) : ""}<span class="pill area">${esc(t.section)}</span><span class="pill">${st[2]} ${esc(st[1])}</span>${dueChip(t)}</div>
+    <div class="row" style="gap:6px;margin-bottom:8px">${prioPill(t)}${t.site && !sitesOf(t.section).includes(t.site) ? sitePill(t.site) : ""}<span class="pill area">${esc(t.section)}</span><span class="pill">${st[2]} ${esc(st[1])}</span>${dueChip(t)}</div>
     <h1 style="margin:0 0 10px">${t.title}</h1>
-    <p style="line-height:1.6">${t.details || '<span class="faint">No details.</span>'}</p>
+    <div class="mdout" style="margin-bottom:14px">${t.details || '<span class="faint">No details.</span>'}</div>
     <dl class="kv"><dt>Priority</dt><dd>${esc(PRIO[t.prio][1])}</dd><dt>Status</dt><dd>${esc(st[1])}</dd><dt>Due</dt><dd>${esc(t.due || "—")}</dd><dt>Owner</dt><dd>${esc(t.owner)}</dd>${t.doneAt ? `<dt>Done</dt><dd>${esc(t.doneAt)}</dd>` : ""}</dl>
     <div class="actions">
       ${t.rawTitle !== undefined ? `<button class="primary" id="t-exec" ${t.done || running ? "disabled" : ""}>${icon("play")}Execute with ${esc(AGENT())}</button>

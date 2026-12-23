@@ -128,10 +128,25 @@ class Docs:
         navf = next((self.safe(n) for n in ("nav.yml", "nav.yaml") if os.path.isfile(self.safe(n) or "")), None)
         if navf:
             try:
-                return self._nav_items(yaml.safe_load(open(navf, encoding="utf-8")) or [])
+                items = self._nav_items(yaml.safe_load(open(navf, encoding="utf-8")) or [])
+                rest = self._unlisted(items)
+                return items + ([{"title": "Other pages", "path": None, "children": rest}] if rest else [])
             except yaml.YAMLError:
                 pass
         return self._dir_nav("")
+
+    def _unlisted(self, items):
+        """pages that nav.yml does not name (a page just made in ICC): they must not disappear"""
+        seen, out = set(), []
+
+        def walk(its, hit):
+            for it in its:
+                if it.get("path"):
+                    hit(it)
+                walk(it.get("children") or [], hit)
+        walk(items, lambda it: seen.add(it["path"]))
+        walk(self._dir_nav(""), lambda it: it["path"] not in seen and out.append({k: v for k, v in it.items() if k != "children"}))
+        return out
 
     def _nav_items(self, items):
         out = []
@@ -151,7 +166,7 @@ class Docs:
                                 out.append(self._entry(r, str(title)))
                     else:
                         kids = self._nav_items(v)
-                        idx = next((k for k in kids if k.get("path", "").endswith("index.md") and k["title"] == self.title_of(k["path"])), None)
+                        idx = next((k for k in kids if (k.get("path") or "").endswith("index.md") and k["title"] == self.title_of(k["path"])), None)
                         out.append({"title": str(title), "path": idx["path"] if idx else None, "children": [k for k in kids if k is not idx]})
         return out
 

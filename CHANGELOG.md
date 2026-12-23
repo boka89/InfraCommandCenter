@@ -2,6 +2,35 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.7.1-beta] — 2026-12-23
+
+A full test of 0.7.0 in a homelab (K3s, Active Directory, Keycloak, Gitea, FreeRADIUS, step-ca, Hermes) found 43 problems. They are fixed here.
+
+### Fixed: important
+- **RADIUS on Kubernetes loaded changes only after a pod restart.** New network devices, shared secrets and renewed server certificates now reach FreeRADIUS within seconds.
+- **A RADIUS condition with nothing chosen was dropped on Save, and the rule then matched everyone.** Save now refuses it and names the rule.
+- **LDAPS to Samba and other home-made CAs failed** with "Missing Authority Key Identifier". The certificate chain and the host name are still checked.
+- **Docker Compose with the certificate authority did not start**: the CA could not write its volume and ICC could not read the root certificate.
+- **A Git server that is gone made Save hang for over a minute.** ICC now says so after about 10 seconds (`ICC_GIT_TIMEOUT`), and `/papi/health` shows it.
+
+### Added
+- `ICC_CA_FILE` (chart: `trustedCA`): your own CA for SSO, Hermes, webhook, mail and metrics.
+- Hermes answers and planner tasks show tables and line breaks.
+- Docs: pages that `nav.yml` does not name are listed under "Other pages".
+- Releases are made by the workflow when the version changes on `main`.
+
+### Fixed
+- Certificate authority: no more red errors for 30 minutes on a fresh install.
+- "Healthy" is no longer shown when there is no data, the metrics backend hangs, or an item's state is unknown.
+- Refused requests no longer leave their body in the connection.
+- Page titles match the tabs. Endpoint pages belong to Policy. Config lists every file.
+- The Save bar no longer covers the last row or breaks into two lines. On phones the open tab stays in sight.
+- Hermes: "not set up yet" instead of an error when no agent is configured; no chat hint for people without AI access.
+- Access: "Everyone else" is described correctly when both LDAP and SSO are on.
+- RADIUS servers no longer show an old error after they recovered. The agent container reports its own health in Compose.
+- `radius.nasSecret` is optional in the chart.
+- Alarm chats name the site. Onboarding day fields have labels. Networks explains missing controller credentials. Plurals, spacing and empty states.
+
 ## [0.7.0-beta] — 2026-12-23
 
 ### Added

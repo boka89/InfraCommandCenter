@@ -186,6 +186,7 @@ if os.path.exists(f"{c}/.scep.json"):
 json.dump(cfg, open(f"{c}/ca.json", "w"), indent=2)
 PY
 rm -f "$C/.prov.pub.json" "$C/.prov.priv.json" "$C/.scep.json" "$C/.scep-ra-key.pem" "$C/.scep-ra-cert.pem"
+chmod 644 "$O/root_ca.crt" "$C/root_ca.crt" "$C/intermediate_ca.crt"   # public certificates: ICC and step-ca run as different users
 
 cat <<EOF
 
