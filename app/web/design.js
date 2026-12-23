@@ -55,6 +55,27 @@ window.sitesPage = () => {
      <div class="card"><div class="title"><h2>History</h2><a href="#/config">All config</a></div>${Array.isArray(h) ? histList(h.slice(0, 15)) : h && h.err ? `<span class="bad-text">${esc(h.err)}</span>` : '<span class="faint">loading…</span>'}</div></div>`;
 };
 
+/* one encrypted file with everything that is not in Git (icc_backup.py) */
+const BK = { pass: "", busy: false, msg: "", bad: false };
+const backupCard = () => (S.me && S.me.role === "admin" ? `<div class="card" style="margin-top:14px"><div class="title"><h2>Backup</h2></div>
+  <p class="muted" style="margin:-2px 0 10px">Git holds the configuration. This file holds the rest: keys, network device secrets, Wi-Fi keys, onboarding links, chats and logs. It is encrypted with your passphrase.</p>
+  <form class="acc-add" id="bk-form">${ICCSecret.input({ key: "backup-pass", attrs: 'id="bk-pass" minlength="12" required aria-label="Backup passphrase"', value: BK.pass, placeholder: "Passphrase, at least 12 characters" })}
+    <button class="primary" type="submit" ${BK.busy ? "disabled" : ""}>${icon("download", "xs")}${BK.busy ? "Packing…" : "Download backup"}</button></form>
+  <div class="acc-hint ${BK.bad ? "bad-text" : "faint"}" aria-live="polite">${esc(BK.msg || "Keep the passphrase in your vault: without it the backup cannot be opened. Restore: docs/operations.md.")}</div></div>` : "");
+document.addEventListener("input", (e) => { if (e.target.id === "bk-pass") BK.pass = e.target.value; });
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "bk-form") return;
+  e.preventDefault(); BK.busy = true; BK.msg = ""; BK.bad = false; render();
+  try {
+    const r = await fetch("/papi/backup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-ICC": "1" }, body: JSON.stringify({ passphrase: BK.pass }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    const u = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = u; a.download = `icc-${new Date().toISOString().slice(0, 10)}.backup`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000);
+    BK.pass = ""; BK.msg = "Backup downloaded.";
+  } catch (ex) { BK.msg = ex.message; BK.bad = true; }
+  BK.busy = false; render();
+});
+
 window.configPage = () => {
   if (!S.cfg) {
     if (!S.cfgErr) loadCfg().then(() => { if (current === "config") render(); });
@@ -70,7 +91,8 @@ window.configPage = () => {
     `<div class="card pad0 scroll"><table class="tbl cfg"><thead><tr><th>Config</th><th>File</th><th>Last change</th><th>By</th><th></th></tr></thead><tbody>
     ${files.map((f) => { const l = last(f); return `<tr data-cfg="${esc(f.path)}" class="${open === f.path ? "on" : ""}"><td><b>${esc(f.name)}</b><div class="sub">${esc(f.desc)}</div></td><td class="mono">${esc(f.path)}</td><td>${l ? `${esc(fmtDT(l.date))}<div class="sub">${esc(l.subject.slice(0, 90))}</div>` : '<span class="faint">no commits yet</span>'}</td><td>${l ? who(l) : ""}</td><td class="num"><a href="${esc(f.url)}" target="_blank" rel="noopener" data-stop="1">Open${icon("external", "xs")}</a></td></tr>`; }).join("")}
     </tbody></table></div>
-    ${open ? `<div class="card" style="margin-top:14px"><div class="title"><h2>History · ${esc(files.find((f) => f.path === open)?.name || open)}</h2><span class="faint mono">${esc(open)}</span></div>${Array.isArray(S.hist[open]) ? histList(S.hist[open]) : S.hist[open]?.err ? `<span class="bad-text">${esc(S.hist[open].err)}</span>` : '<span class="faint">loading…</span>'}</div>` : '<p class="faint" style="margin-top:10px">Click a row for its full history.</p>'}`;
+    ${open ? `<div class="card" style="margin-top:14px"><div class="title"><h2>History · ${esc(files.find((f) => f.path === open)?.name || open)}</h2><span class="faint mono">${esc(open)}</span></div>${Array.isArray(S.hist[open]) ? histList(S.hist[open]) : S.hist[open]?.err ? `<span class="bad-text">${esc(S.hist[open].err)}</span>` : '<span class="faint">loading…</span>'}</div>` : '<p class="faint" style="margin-top:10px">Click a row for its full history.</p>'}
+    ${backupCard()}`;
 };
 
 document.addEventListener("click", (e) => {

@@ -8,7 +8,7 @@ name: icc
 
 services:
   icc:
-    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.6.1-beta}
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.0-beta}
     restart: unless-stopped
     ports: ["${ICC_HTTP_PORT:-8080}:8080"]       # web UI. Port 8081 (probe targets) stays internal.
     env_file: .env
@@ -79,7 +79,7 @@ services:
     # NAS secrets: one file per secret name in ./radius-nas/ (the names you use on Policy > NAS clients).
     # For a second server, run the same two services on another host with ICC_RADIUS_ICC_URL pointing here.
     profiles: [radius]
-    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.6.1-beta}
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.0-beta}
     restart: unless-stopped
     entrypoint: [python3, /app/api/icc_radius_agent.py]
     user: "10001:101"         # writes files group 101 (freerad) can read

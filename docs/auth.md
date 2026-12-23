@@ -2,7 +2,7 @@
 
 Enable one or more providers with `ICC_AUTH_PROVIDERS` (Helm: `auth.providers`), for example `local,ldap,oidc`. The login page shows a username/password form when `local` or `ldap` is enabled, and an SSO button for `oidc`. A username/password is checked against local users first, then LDAP.
 
-> Everyone who can sign in can start AI runs with full infrastructure access. Restrict sign-in to administrators with the LDAP group or the OIDC allowed groups.
+> Until you save rules on the [Access page](access.md), everyone who can sign in is an administrator and can start AI runs with full infrastructure access. Give roles there, and limit sign-in with the LDAP group or the OIDC allowed groups.
 
 ## Local users
 
@@ -25,7 +25,7 @@ Create a hash with `docker run --rm -i ghcr.io/boka89/infracommandcenter python3
 | `ICC_LDAP_MODE` (`mode`) | `ad`: bind as `user@ICC_LDAP_DOMAIN`, then check *nested* membership of the group (AD matching rule). `search`: bind with a service account, search the user, then bind as the user |
 | `ICC_LDAP_DOMAIN` (`domain`) | AD UPN suffix (`ad` mode) |
 | `ICC_LDAP_BASE_DN` (`baseDN`) | Search base |
-| `ICC_LDAP_GROUP_DN` (`groupDN`) | Only members may sign in |
+| `ICC_LDAP_GROUP_DN` (`groupDN`) | Only members may sign in, plus people and groups with a rule on the [Access page](access.md) |
 | `ICC_LDAP_BIND_DN` / `ICC_LDAP_BIND_PASSWORD` | Service account (`search` mode; Helm: `bindDN` + `existingSecret` key `bind-password`) |
 | `ICC_LDAP_USER_FILTER` (`userFilter`) | `search` mode, default `(uid={user})`. For AD in search mode use `(sAMAccountName={user})` |
 | `ICC_LDAP_NAME_ATTR` (`nameAttr`) | Display name attribute, default `displayName` |

@@ -2,6 +2,33 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.7.0-beta] — 2026-12-23
+
+### Added
+- **Roles**: viewer, operator and administrator, plus a separate switch for AI access, per person or per LDAP / SSO group. Checked on the server for every request; changes count at once. Until you save rules, everyone who can sign in stays an administrator and the Access page says so ([docs/access.md](docs/access.md)).
+- **Access page rebuilt.** Search people and groups in LDAP / Active Directory, give them a role and AI access, block and unblock sign-in, see who has signed in and why they may do what they may do. A Directory tab shows each LDAP server (reachable, TLS, certificate expiry, service account) and the members of the groups in use. One Save, one commit.
+- **Alarms without a browser**: ICC checks alarms on the server every minute and reports start and end to a chat webhook (Discord, Slack, Mattermost, Teams), by e-mail, or through the Hermes webhook, with a test button ([docs/monitoring.md](docs/monitoring.md#alarms-without-a-browser)).
+- **Encrypted backup and restore** of everything that is not in Git: Design › Config or `icc_api.py backup` / `restore` ([docs/operations.md](docs/operations.md#backup-and-restore)).
+- **Keyboard access**: rows, cards and tasks can be reached and opened from the keyboard, and every control has a name for screen readers.
+
+### Changed
+- New look: key figures as tiles that are coloured only when something is wrong, clearer cards in both themes, Kubernetes node load on the Overview, the Planner board fits without scrolling.
+- Phones: the header is one compact row and the menu; the Access page shows one block per person instead of a wide table.
+- **AI chats are private** to the person who started them. Alarm and Planner runs are visible to everyone with AI access.
+- Sign-in lockout counts per person and address, so one person's mistakes no longer lock out an office behind one address. `ICC_TRUSTED_PROXIES` / `trustedProxies` tells ICC which proxies to trust for the client address.
+- `ICC_NOTIFY_URL`, if set, now also gets P1 and P2 alarms (`ICC_ALERTS=false` switches it off).
+- Who may issue and revoke certificates: administrators, limited further by `ICC_PKI_ADMINS`.
+
+### Fixed
+- Missing metrics were shown as "All OK". ICC now shows Unknown, Not monitored or No data.
+- An alarm without a priority had a green "All OK" label in the alarm list.
+- Security headers (CSP, frame and type protection) were missing on most pages.
+- A slow or unreachable Git server froze every page while a change was saved. A refused push no longer leaves the change in the local copy.
+- `/healthz` stayed green when the API was stuck, so Kubernetes and Docker never restarted it.
+
+### Tests
+- `tests/access_test.py` (roles and directory against a real OpenLDAP), `tests/ops_test.py` (alarms, lockout, slow Git, backup) and `tests/ui_test.py` (real browser through the real nginx configuration) run in CI.
+
 ## [0.6.1-beta] — 2026-12-14
 
 ### Changed

@@ -7,3 +7,4 @@ dist/
 deploy/compose/pki/
 deploy/compose/radius-nas/
 icc-pki/
+node_modules/

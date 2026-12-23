@@ -6,7 +6,7 @@ Day-2 tasks for a running ICC: health checks, logs, backup and restore, resource
 
 | Endpoint | Port | Auth | Answers | Use |
 |---|---|---|---|---|
-| `GET /healthz` | 8080 | none | `ok` from nginx (does not reach the API) | Docker `HEALTHCHECK`, Kubernetes readiness and liveness probes |
+| `GET /healthz` | 8080 | none | `ok` when the API answers; fails when it is stopped or stuck | Docker `HEALTHCHECK`, Kubernetes readiness and liveness probes |
 | `GET /healthz` | 8081 | none | `ok` from the internal nginx server | in-cluster checks of the probe-target port |
 | `GET /papi/health` | 8080 | none | `{"ok": true, "version": "...", "repo": {"synced": true, "age_s": 12, "interval_s": 15, "error": "..."}}` | API up, running version, background Git sync state (`synced: false` + `error` when the remote is unreachable; `null` before the first background sync or for a local-only repo) |
 | `GET /papi/auth/methods` | 8080 | none | enabled sign-in methods, instance name, version | API up and config repository readable (CI waits for this one) |
@@ -74,6 +74,21 @@ Lines worth knowing:
 
 `/data/repo`, `/data/.git_key` and `/data/.known_hosts` do not need a backup when the configuration is in a remote repository: the clone is recreated and the key files are rewritten from the environment on every start.
 
+### Encrypted backup of ICC's own data
+
+**Design › Config › Backup** (administrators) downloads one encrypted file with everything in `/data` that is not in
+Git: chats, AI job history, logs, PSKs, NAS shared secrets, session key, and the local config repository if you use
+one. Choose a passphrase of at least 12 characters; without it nobody can open the file. On the command line:
+
+```bash
+kubectl -n icc exec deploy/icc -- env ICC_BACKUP_PASSPHRASE='...' python3 /app/api/icc_api.py backup > icc.iccbackup   # no -t: it would damage the file
+kubectl -n icc exec -i deploy/icc -- env ICC_BACKUP_PASSPHRASE='...' python3 /app/api/icc_api.py restore --force < icc.iccbackup
+kubectl -n icc rollout restart deploy/icc
+```
+
+`restore` checks the passphrase and the file before it changes anything, and refuses a volume in use without `--force`.
+Not included: metrics, step-ca and Vaultwarden (see the table above).
+
 ### Back up the data volume
 
 ```bash
@@ -124,7 +139,7 @@ The ICC volume holds the clone, chats and job history; 2 GiB is plenty for typic
 | Container exits at start: nginx render error or `invalid upstream URL` | Kubernetes service links injected `ICC_PORT=tcp://...` (a Service named `icc`), or a metrics/docs URL without `http(s)://` | Since 0.2.0 the chart sets `enableServiceLinks: false` and non-numeric port variables are ignored. In your own manifests set `enableServiceLinks: false`. Use full URLs for `ICC_METRICS_URL` and `ICC_DOCS_URL` |
 | Sign-in "succeeds" but you land on the login page again | Plain HTTP with secure cookies | Use HTTPS, or set `ICC_COOKIE_SECURE=false` for local testing only |
 | Login page shows no username/password form | Neither `local` nor `ldap` in `ICC_AUTH_PROVIDERS` | Add a provider ([auth.md](auth.md)) |
-| `Too many failed sign-ins, wait 5 minutes.` | 5 failures from that IP within 5 minutes | Wait. Behind a proxy make sure it sends `X-Forwarded-For` / `X-Real-IP` so users are not all counted as one IP |
+| `Too many failed sign-ins, wait 5 minutes.` | 5 failures of that person from that address within 5 minutes (30 per address, 50 per person) | Wait. Behind a proxy set `ICC_TRUSTED_PROXIES` (chart: `trustedProxies`) so ICC sees the real client addresses |
 | OIDC: redirect URI mismatch, or SSO sign-in failed | `ICC_PUBLIC_URL` does not match the registered redirect `https://<icc>/papi/oidc/callback`, or the user is not in `ICC_OIDC_ALLOWED_GROUPS` | Fix the URL / groups; the reason is in the API log and in Admin activity |
 | A Git change does not show in ICC | Background sync runs every `ICC_GIT_SYNC_S` seconds | Wait up to that interval; check `/papi/health` for `repo.synced` and `repo.error` |
 | UI saves fail; log `push failed / race` | Deploy key or token without write access, branch protection on `ICC_CONFIG_BRANCH`, or a host key mismatch | Grant write access; allow pushes from the ICC key; check `ICC_GIT_KNOWN_HOSTS` |

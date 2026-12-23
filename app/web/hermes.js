@@ -283,6 +283,7 @@ const BASE_TITLE = document.title;
 window.hxTitle = () => { const n = S.hermes.filter((j) => j.status === "running" || j.status === "queued").length; document.title = n ? `(${n} working) ${BASE_TITLE}` : BASE_TITLE; };
 
 PAGES.hermes = () => {
+  if (S.me && !S.me.ai) return hero(esc(AGENT()), "", []) + `<div class="card"><div class="empty">You have no access to ${esc(AGENT())}. An administrator can grant it on the Access page.</div></div>`;
   if (!S.hx.loaded) hxLoad().then(() => { if (current === "hermes") { S.forceRender = true; render(); } });
   return `<div class="hx-page"><div id="hx-strip-wrap">${S.hx.loaded ? stripHtml() : ""}</div><div class="hx" id="hx"><aside class="hx-side" id="hx-side">${sideHtml()}</aside><section class="hx-main" id="hx-main">${mainHtml()}</section></div></div>`;
 };

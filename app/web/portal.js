@@ -97,7 +97,10 @@ document.addEventListener("click", (e) => {
 async function loadAvatars() { if (S.avatars) return S.avatars; try { S.avatars = (await papi("GET", "/avatars")).avatars || {}; } catch (_) { S.avatars = {}; } return S.avatars; }
 
 /* ---------- session ---------- */
-async function loadMe() { try { const m = await papi("GET", "/me"); S.me = m.user ? m : null; } catch (_) { S.me = null; } renderSide(); }
+async function loadMe() { try { const m = await papi("GET", "/me"); S.me = m.user ? m : null; } catch (_) { S.me = null; }
+  const role = (S.me || {}).role || "viewer", b = document.body.classList; // what the server would refuse is not offered
+  b.toggle("no-edit", role === "viewer"); b.toggle("not-admin", role !== "admin"); b.toggle("no-ai", !(S.me && S.me.ai));
+  renderSide(); }
 /* personal settings live in Git (settings/users/<login>.yaml); localStorage is only a cache */
 async function loadPrefs() {
   try {
@@ -151,7 +154,7 @@ function renderSide() {
   }
   const box = $("#hermes-mini"); if (box) box.innerHTML = "";
   const me = $("#me-mini");
-  if (me) me.innerHTML = S.me ? `<button class="ghost user-btn" id="user-btn" title="Settings">${avatarHtml(S.me.user, S.me.name, S.me.avatar, "sm")}<span class="hb-main"><b>${esc(S.me.name)}</b><small>${esc(S.me.user)}</small></span><span class="sp"></span><span class="faint">${icon("gear")}</span></button>` : "";
+  if (me) me.innerHTML = S.me ? `<button class="ghost user-btn" id="user-btn" title="Settings">${avatarHtml(S.me.user, S.me.name, S.me.avatar, "sm")}<span class="hb-main"><b>${esc(S.me.name)}</b><small>${esc({ viewer: "Viewer", operator: "Operator", admin: "Administrator" }[S.me.role] || S.me.user)}</small></span><span class="sp"></span><span class="faint">${icon("gear")}</span></button>` : "";
 }
 S.hHealth = null;
 async function loadHermesHealth() { try { S.hHealth = await papi("GET", "/hermes/health"); } catch (e) { S.hHealth = { ok: false, error: e.message }; } }
