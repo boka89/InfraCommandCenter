@@ -9,6 +9,11 @@ imagePullSecrets: []
 # External URL of ICC (used for OIDC redirects and links in notifications)
 publicUrl: ""
 
+# Reverse proxies in front of ICC (addresses or networks). Only they may tell ICC the client's address
+# (X-Forwarded-For), which the sign-in lockout and the sign-in log use. Empty with ingress.enabled: the private
+# networks (10/8, 172.16/12, 192.168/16), because the ingress controller connects from a pod address.
+trustedProxies: []
+
 # ---------------------------------------------------------------- configuration repository
 # Everything ICC shows comes from a Git repository (icc.yaml, inventory.yaml, structure.yaml,
 # planner.md, changelog.md, settings/). Leave `repo` empty to start with a local repository on the
@@ -42,14 +47,14 @@ auth:
     domain: ""            # AD UPN suffix (mode ad)
     baseDN: ""
     groupDN: ""           # members of this group may sign in
-    bindDN: ""            # mode search
+    bindDN: ""            # service account: needed in mode search; in mode ad it lets the Access page search the directory
     userFilter: "(uid={user})"
     nameAttr: displayName
     tlsNames: []          # expected certificate names when connecting by IP
     startTLS: false
     label: Directory account
     caConfigMap: ""       # ConfigMap with key `ca.pem` (self-signed / private CA)
-    existingSecret: ""    # Secret with key `bind-password` (mode search)
+    existingSecret: ""    # Secret with key `bind-password` (of bindDN)
   oidc:
     issuer: ""            # https://login.example.com/realms/acme
     clientId: ""
@@ -137,6 +142,21 @@ monitoring:
     dnsServers: []        # resolve internal names via your DNS servers
     dnsSearches: []
 
+# ---------------------------------------------------------------- alarms without a browser
+# ICC checks the alarms every minute and reports new and ended ones. With ai.notify set they go through Hermes too.
+alerts:
+  enabled: true
+  minPriority: P2         # P1 | P2 | P3: report this priority and above
+  webhook:
+    existingSecret: ""    # Secret with key `url`: incoming webhook of Discord, Slack, Mattermost or Teams
+  email:
+    to: []                # [ops@example.com]
+    host: ""              # SMTP server
+    port: 587
+    tls: starttls         # starttls | ssl | none
+    from: ""              # icc@example.com
+    existingSecret: ""    # Secret with keys `user` and `password` (SMTP sign-in)
+
 docs:
   # Integrated docs: Markdown pages in the config repo (<config.path>/docs, or `dir`), rendered, searched and
   # edited on the Docs page. `url` is only for an external MkDocs site when the repo has no docs/.
@@ -169,7 +189,7 @@ pki:
   provisionerSecret: ""     # keys: provisioner.key, kid (the JWK provisioner ICC issues and revokes with)
   provisioner: icc
   certDays: 365             # default validity of device certificates (max 730)
-  admins: []                # sign-in names allowed to issue and revoke; empty = everyone who can sign in
+  admins: []                # limit issuing and revoking to these administrators; empty = every administrator (Access page)
   storage: 1Gi
   resources:
     requests: {cpu: 10m, memory: 48Mi}

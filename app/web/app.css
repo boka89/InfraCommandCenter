@@ -1081,3 +1081,37 @@ tr.grp-link { cursor: pointer; }
   .nd-tbl tr.ise-edit > td, .ep-tbl tr.ise-edit > td { display: table-cell; }
 }
 .secret-in input::placeholder { font-family: var(--font); }
+
+/* ---------- 0.7: unknown state, roles, Access page ---------- */
+.lvl.lu { color: var(--muted); } .lvl.lu i { background: transparent; border: 1.5px dashed var(--unk); color: var(--muted); }
+.wtile.lu { border-style: dashed; border-color: var(--border2); }
+body.no-ai [data-fix], body.no-ai #t-exec, body.no-ai #nav a[data-r="hermes"] { display: none; }
+body.no-edit :is(#t-new, #t-edit, #t-del, [data-dact="new"], [data-dact="edit"], [data-ipadopt]), body.not-admin :is(#ip-push, .nav-access) { display: none; }
+.stack { display: grid; gap: 14px; } .stack > * { min-width: 0; margin: 0; }
+.pill.role-admin { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.pill.role-operator { color: var(--fg); } .pill.role-viewer { color: var(--muted); }
+.pill.role-none { color: var(--l3-ink); border-color: color-mix(in srgb, var(--l3) 45%, var(--border)); }
+.switch { position: relative; width: 38px; height: 22px; padding: 0; border-radius: 99px; border: 1px solid var(--border2); background: var(--surface2); vertical-align: middle; transition: background-color .15s var(--ease), border-color .15s var(--ease); }
+.switch i { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s var(--ease), background-color .15s; }
+.switch[aria-checked="true"] { background: var(--accent-bg); border-color: var(--accent-bg); } .switch[aria-checked="true"] i { transform: translateX(16px); background: #fff; }
+.switch:disabled { opacity: .45; cursor: not-allowed; }
+.acc-role { padding: 4px 8px; min-width: 132px; }
+.acc-rules td:first-child, .acc-people td:first-child { min-width: 200px; }
+.acc-dn { overflow-wrap: anywhere; } .acc-tbl td b { white-space: normal; }
+.acc-kind { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--surface2); border: 1px solid var(--border); color: var(--muted); }
+.acc-else td { background: color-mix(in srgb, var(--surface2) 60%, transparent); }
+.acc-find { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.acc-search { flex: 1; max-width: 520px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--border2); border-radius: var(--r-sm); background: var(--surface2); color: var(--faint); }
+.acc-search:focus-within { border-color: var(--accent); }
+.acc-search input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 8px 0; outline: none; }
+.acc-res { list-style: none; margin: 0 0 12px; padding: 4px; border: 1px solid var(--border2); border-radius: var(--r-sm); background: var(--raise); max-height: 340px; overflow-y: auto; }
+.acc-res li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 4px; } .acc-res li:hover { background: var(--hover); }
+.acc-res li > div { min-width: 0; } .acc-res .acc-dn { font-size: 12.5px; }
+.acc-srvs { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 8px; }
+.acc-srv { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface2); }
+.acc-srv > div { min-width: 0; overflow-wrap: anywhere; }
+.acc-why { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .title h2 + .pill { margin-right: auto; }
+#acc-pq { padding: 5px 10px; width: 200px; }
+.ghost.danger { color: var(--l3-ink); }
+#bk-form .secret-in { flex: 1 1 260px; max-width: 420px; }
