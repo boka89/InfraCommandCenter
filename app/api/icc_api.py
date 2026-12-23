@@ -33,7 +33,7 @@ import icc_tls
 
 icc_tls.install()
 
-VERSION = os.environ.get("ICC_VERSION", "0.7.1-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.7.2-beta")
 E = os.environ.get
 
 
@@ -1702,9 +1702,12 @@ def radius_test(b):
         device = str(b.get("device") or "")
         if device not in bundle["devices"]:
             raise ValueError("Pick a device.")
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        valid = any(c.get("device") == device and c.get("status") == "active" and str(c.get("notAfter") or "") > now for c in bundle["certs"].values())
         fake = "f" * 40
         bundle["certs"][fake] = {"device": device, "status": "active", "notAfter": "9999-12-31T00:00:00Z", "kind": "client"}
         d = icc_radius_policy.decide(bundle, {"method": "eap-tls", "serial": fake, "nas": nas, "ssid": ssid})
+        d["validCert"] = valid  # the rule is for a valid certificate; without one the real login is refused
     d.pop("serial", None)
     if "Tunnel-Password" in d["reply"]:  # the tester shows where a PSK goes, not the PSK
         d["reply"] = {k: (["psk-mode=ascii", "psk=••••••••"] if k == "Cisco-AVPair" else "••••••••") if k in ("Cisco-AVPair", "Aruba-MPSK-Passphrase", "Tunnel-Password") else v
@@ -2091,7 +2094,8 @@ def onboard_public(action, b):
                 "wired": cfg["wired"], "help": cfg["help"], "serverName": icc_radius.SERVER_NAME, "expires": st.get("expires", ""),
                 "scep": icc_onboard.scep_enabled(), "scepStarted": st.get("scepStarted", False),
                 "platforms": {k: v for k, v in icc_onboard.PLATFORMS.items() if k in icc_onboard.ONBOARD_PLATFORMS},
-                "rootSha256": icc_onboard.thumb(root.decode(), "sha256") if root else "", "certDays": cfg["certDays"]}
+                "rootSha256": icc_onboard.thumb(root.decode(), "sha256") if root else "",
+                "rootName": icc_onboard.root_name(root.decode()) if root else "", "certDays": cfg["certDays"]}
     if not icc_pki.configured():
         raise RuntimeError("The certificate authority is not configured.")
     root, inter = _ca_pems()
@@ -2125,7 +2129,7 @@ def onboard_public(action, b):
         pw = icc_onboard.password()
         pem, p12 = icc_pki.keygen(eid, icc_onboard.endpoint_sans(eid), pw, cfg["certDays"], legacy=True)
         onboard_record(eid, pem, "p12")
-        t = icc_onboard.ticket(f"{eid}.p12", "application/x-pkcs12", p12)
+        t = icc_onboard.ticket(f"{eid}.p12", "application/x-pkcs12", p12, uses=3)  # a phone browser may ask, block or lose the first download
         return {"url": "/papi/onboard/dl/" + t, "password": pw, "identity": eid, "serverName": server, "ssid": cfg["ssid"],
                 "rootUrl": "/pki/root.crt"}
     raise ValueError("action")

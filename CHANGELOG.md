@@ -2,6 +2,24 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.7.2-beta] — 2026-12-23
+
+A second homelab test, this time with real network access: a virtual switch and access point with 802.1X, two RADIUS servers on two nodes, PCs, cameras and a virtual Android phone.
+
+### Added
+- **RADIUS Logs show network devices that are refused**: a wrong shared secret, or a switch or access point that is not a NAS client. Before, only the FreeRADIUS container log had them.
+- RADIUS Logs group a device that keeps trying into one row with a count.
+
+### Fixed
+- A device whose certificate is revoked, expired or missing no longer shows "accepted" on its RADIUS tab. The rule test says it too.
+- RADIUS pods stop at once instead of after 30 seconds, so an update leaves each server away only for a moment.
+- Networks: a DHCP range without `enabled: true` counts as on, and `end` is accepted for `stop`. Before, the page said "DHCP off".
+- RADIUS Logs show names of policy sets, rules and profiles instead of their ids, and dates stay on one line.
+- Endpoint pages of MAC-only devices say "MAB", not "waiting".
+- Onboarding page: the certificate file can be downloaded again (3 times in 5 minutes) when a phone loses the first download, and the Wi-Fi values name the CA certificate as the phone shows it.
+- The numbers on the Policy pages say that they count certificates.
+- Docs: K3s with two RADIUS servers needs two node labels, and which node gets which.
+
 ## [0.7.1-beta] — 2026-12-23
 
 A full test of 0.7.0 in a homelab (K3s, Active Directory, Keycloak, Gitea, FreeRADIUS, step-ca, Hermes) found 43 problems. They are fixed here.

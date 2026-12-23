@@ -129,6 +129,10 @@ def main():
         st, d, _ = call(op, "GET", "/papi/ipam")
         check("ipam plan (no controller credentials -> plan only)", st == 200 and len(d["networks"]) == 3 and d["controllers"][0]["error"]
               and d["networks"][1]["vlan"] == 20 and d["networks"][0]["dhcp"]["size"] == 151 and any(l["type"] == "reserved" for l in d["networks"][0]["leases"]), d)
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "api"))
+        import icc_ipam
+        check("a DHCP range without enabled counts as on, end = stop", icc_ipam._dhcp({"dhcp": {"start": "10.0.0.5", "end": "10.0.0.9"}})
+              == {"enabled": True, "start": "10.0.0.5", "stop": "10.0.0.9"} and not icc_ipam._dhcp({"dhcp": {"enabled": False, "start": "a", "stop": "b"}})["enabled"])
         check("ipam push needs confirm", call(op, "POST", "/papi/ipam/apply", {"ids": ["x"]})[0] == 400)
         check("ipam push of unknown change refused", call(op, "POST", "/papi/ipam/apply", {"ids": ["x"], "confirm": True})[0] == 409)
         st, d, _ = call(op, "GET", "/papi/activity")

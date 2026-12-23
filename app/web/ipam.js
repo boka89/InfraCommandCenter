@@ -79,7 +79,7 @@ window.networksPage = () => {
           <td>${n.dhcp.enabled ? `<span class="mono">${esc(n.dhcp.start)} – ${esc(String(n.dhcp.stop).split(".").pop())}</span>${n.dhcp.domain ? `<div class="sub">${esc(n.dhcp.domain)}</div>` : ""}` : '<span class="faint">DHCP off</span>'}</td>
           <td>${n.dhcp.enabled ? `${bar(pu)} <span class="ip-num">${n.dhcp.used} / ${n.dhcp.size}</span>` : ""}</td>
           <td>${bar(au)} <span class="ip-num">${n.addrUsed} / ${n.hosts}</span></td>
-          <td>${netStatus(n)}${n.conflicts.length ? ` <span class="lvl l1" title="${esc(n.conflicts.join("\n"))}"><i>${n.conflicts.length}</i>conflict${n.conflicts.length > 1 ? "s" : ""}</span>` : ""}</td></tr>
+          <td>${netStatus(n)}${n.conflicts.length ? ` <span class="lvl l1" style="margin-left:8px" title="${esc(n.conflicts.join("\n"))}"><i>${n.conflicts.length}</i>conflict${n.conflicts.length > 1 ? "s" : ""}</span>` : ""}</td></tr>
           ${open ? `<tr class="ip-detail"><td colspan="8">${n.conflicts.length ? `<div class="ip-conf">${n.conflicts.map((c) => `<div>${dot("warn")} ${esc(c)}</div>`).join("")}</div>` : ""}${leaseTable(n)}</td></tr>` : ""}`;
       }).join("")}</tbody></table></div>`;
   }

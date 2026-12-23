@@ -23,10 +23,34 @@ private() {
 	echo "$1"
 }
 sum() { cat $FILES 2>/dev/null | md5sum; }
+# Requests from an unknown NAS or with a wrong shared secret are dropped before any policy runs: tell the agent, so ICC
+# can show them. Everything still goes to the container log. Without bash the log is just passed on.
+tell_agent() {
+	a=${ICC_RADIUS_AGENT_URL#http://}
+	exec bash -c '
+	h=${1%%:*} p=${1##*:}
+	while IFS= read -r l; do
+		printf "%s\n" "$l"
+		case $l in *"unknown client "*|*"with invalid "*uthenticator*) ;; *) continue ;; esac
+		l=${l//[^a-zA-Z0-9 .:()!-]/ }; b="{\"line\":\"$l\"}"
+		(exec 3<>"/dev/tcp/$h/$p" && printf "POST /log HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s" "${#b}" "$b" >&3 && read -r -t 2 _ <&3) 2>/dev/null
+	done' tell_agent "$a"
+}
+LOGPIPE=""
+if command -v bash >/dev/null 2>&1; then
+	LOGPIPE=${ICC_RADIUS_PRIV_RADDB:-/tmp/raddb}.log
+	rm -f "$LOGPIPE"
+	if mkfifo "$LOGPIPE" 2>/dev/null; then
+		tell_agent <"$LOGPIPE" &
+		exec 4>"$LOGPIPE"   # keeps the reader alive while radiusd restarts
+	else
+		LOGPIPE=""
+	fi
+fi
 pid=""
 start() {
 	cur=$(sum)
-	"$BIN" -d "$(private "$PRIV")" -f -l stdout $ICC_RADIUS_ARGS &
+	"$BIN" -d "$(private "$PRIV")" -f -l stdout $ICC_RADIUS_ARGS >"${LOGPIPE:-/dev/stdout}" 2>&1 &
 	pid=$!
 }
 stop() {

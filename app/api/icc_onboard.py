@@ -41,7 +41,7 @@ WEBHOOK_HOST = (E("ICC_ONBOARD_WEBHOOK_HOST", "") or "").strip().lower()  # name
 WEBHOOK_PORT = int(E("ICC_ONBOARD_WEBHOOK_PORT", "8444") or 8444)
 WEBHOOK_BIND = E("ICC_ONBOARD_WEBHOOK_BIND", "0.0.0.0")
 CHALLENGE_GRACE_S = 15 * 60       # a SCEP challenge may be retried this long after its first use (devices retry)
-TICKET_S = 300                    # download tickets: single use, 5 minutes
+TICKET_S = 300                    # download tickets: 5 minutes; one use, a .p12 three
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 PLATFORMS = {"ios": "iPhone / iPad", "macos": "Mac", "windows": "Windows", "android": "Android", "other": "Other (Linux, ...)",
              "iot": "Printer / camera / IoT"}
@@ -246,26 +246,35 @@ def scep_pending(eid):
 
 
 # ------------------------------------------------------------------ download tickets (single use, in memory)
-def ticket(name, ctype, data):
+def ticket(name, ctype, data, uses=1):
+    """uses: how often it can be downloaded before TICKET_S runs out (a password-protected .p12: a few times)"""
     t = secrets.token_urlsafe(24)
     now = time.time()
     with _lock:
         for k in [k for k, v in _tickets.items() if v[0] < now]:
             _tickets.pop(k, None)
-        _tickets[t] = (now + TICKET_S, name, ctype, data)
+        _tickets[t] = (now + TICKET_S, name, ctype, data, uses)
     return t
 
 
 def redeem(t):
     with _lock:
         v = _tickets.pop(t or "", None)
-    return v[1:] if v and v[0] >= time.time() else None
+        if v and v[4] > 1:
+            _tickets[t] = (*v[:4], v[4] - 1)
+    return v[1:4] if v and v[0] >= time.time() else None
 
 
 # ------------------------------------------------------------------ helpers
 def pem_der(pem):
     b = re.sub(r"-----[^-]+-----|\s", "", pem if isinstance(pem, str) else pem.decode())
     return base64.b64decode(b)
+
+
+def root_name(pem):
+    """the root certificate's CN: the name the device shows for it"""
+    m = re.search(r"CN\s*=\s*([^,/]+)", icc_pki.cert_info(pem)["subject"])
+    return m.group(1).strip() if m else ""
 
 
 def thumb(pem, algo="sha1"):

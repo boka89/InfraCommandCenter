@@ -159,6 +159,8 @@ def part1(tmp):
         st, a = pub("POST", "/papi/onboard/p12", {"token": atok}, session=False)
         st2, p12 = pub("GET", a["url"], raw=True, session=False)
         certs = p12_certs(p12, a["password"]) if st2 == 200 else ""
+        again = [pub("GET", a["url"], raw=True, session=False) for _ in range(3)]
+        check("p12: can be downloaded again twice, then no more", [x[0] for x in again] == [200, 200, 404] and again[0][1] == p12, [x[0] for x in again])
         check("p12: password, identity, server name", st == 200 and re.fullmatch(r"[a-z0-9]{4}(-[a-z0-9]{4}){3}", a["password"]) and a["identity"] == "pixel-carol"
               and a["serverName"] == "radius.example.com", (st, a))
         check("p12: endpoint cert + CA chain (root included)", certs.count("BEGIN CERTIFICATE") >= 2 and "Test CA" in certs, certs[:200])

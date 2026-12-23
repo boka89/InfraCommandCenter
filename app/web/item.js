@@ -180,7 +180,7 @@
     const tabs = [["details", "Details"], ["radius", "Certificates &amp; RADIUS"]];
     return `<div class="crumbs"><a href="#/endpoints">Policy › Endpoints</a></div>
       <div class="ic-head">${dot(it.status === "enrolled" ? "up" : "unknown", it.status)}<h1>${esc(it.name)}</h1>${it.site ? sitePill(it.site) : ""}<span class="pill">endpoint</span>
-        <span class="pill ${it.status === "enrolled" ? "ok" : "idle"}">${it.status === "enrolled" ? "enrolled" : "waiting"}</span></div>
+        <span class="pill ${it.status === "pending" ? "idle" : "ok"}">${it.status === "enrolled" ? "enrolled" : it.status === "mab" ? "MAB" : "waiting"}</span></div>
       <div class="tabs">${tabs.map(([t, l]) => `<a href="#/item?id=${encodeURIComponent(it.id)}${t === "details" ? "" : `&t=${t}`}" class="${t === tab ? "on" : ""}">${l}</a>`).join("")}</div>
       ${tab === "radius" && window.ICCPki ? window.ICCPki.itemTab(it) : window.ICCEndpoints.details(it)}`;
   }
