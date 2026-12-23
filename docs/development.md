@@ -64,6 +64,9 @@ python3 tests/smoke_test.py         # must end with "all checks passed"
 python3 tests/run_follow_test.py    # AI run following across restarts
 python3 tests/repo_sync_test.py     # background Git sync, local reads, remote down
 python3 tests/access_sync_test.py   # hermes_access_sync.py
+python3 tests/access_test.py        # roles, AI access, directory view against a real slapd (apt: slapd ldap-utils)
+python3 tests/ops_test.py           # alarms, lockout, slow Git remote, health check, backup and restore
+python3 tests/ui_test.py            # a real browser through the real nginx config (Playwright, nginx, slapd)
 python3 tests/pki_test.py           # PKI against a fake step-ca (needs the openssl CLI)
 python3 tests/radius_test.py        # RADIUS; real EAP-TLS logins when freeradius, freeradius-rest and eapoltest are installed
 python3 tests/onboard_test.py       # endpoints + onboarding; real SCEP enrollment when step, step-ca and scepclient are on PATH

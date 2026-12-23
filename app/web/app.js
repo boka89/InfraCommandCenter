@@ -63,6 +63,10 @@ const ICON_PATHS = {
   waiting: "M9 5v14 M15 5v14",
   done: "M5 12.5l4.5 4.5L19 7",
   eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 20.5c.8-3.8 3.7-6 7.5-6s6.7 2.2 7.5 6",
+  group: "M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 19.5c.6-3.4 3.2-5.4 6.5-5.4s5.9 2 6.5 5.4 M16 5a3.3 3.3 0 0 1 0 6.3 M18 14.6c1.9.8 3.1 2.5 3.5 4.9",
+  download: "M12 4v11 M7 10.5l5 5 5-5 M4 20h16",
+  unknown: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.7.3-1 .8-1 1.7 M12 16.6h.01",
   eyeoff: "M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.8 M6.6 6.6C3.7 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 4.4-1 M9.9 9.9a3 3 0 0 0 4.2 4.2",
 };
 const icon = (n, cls = "") => `<svg class="ic-svg ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON_PATHS[n] || ""}"/></svg>`;
@@ -80,6 +84,23 @@ function alertLevel(a) {
   if (o !== undefined) return a.s === "down" ? o : Math.max(0, o - 1);
   return a.s === "down" ? 2 : 1;
 }
+/* no answer is not good news: can ICC see the state of things at all?
+ * "wait" = first load, "off" = no metrics backend configured, "down" = the backend stopped answering (older results are
+ * kept for 5 minutes, see loadMetrics), "" = fine */
+const CORE_Q = ["probe", "pveUp", "k8sReady", "winUp"];
+function blind() {
+  if (!(ICC().features || {}).metrics) return "off";
+  if (!S.updated) return "wait";
+  const lost = CORE_Q.filter((k) => (S.m.failedKeys || []).includes(k) && Date.now() - ((S.m.at || {})[k] || 0) >= 300000);
+  return lost.length ? "down" : "";
+}
+const lastSeen = () => { const t = Math.max(0, ...CORE_Q.map((k) => (S.m.at || {})[k] || 0)); return t ? `Last answer ${fmtTime(t)}.` : ""; };
+const BLIND = { wait: ["Checking…", "Waiting for the first metrics."], off: ["Not monitored", "No metrics backend is configured (ICC_METRICS_URL), so ICC cannot tell whether anything is down."],
+  down: ["Unknown", "The metrics backend does not answer, so ICC cannot tell whether anything is down."], none: ["No data", "None of these items reports its state yet."] };
+const unkChip = (b) => `<span class="lvl lu" title="${esc(BLIND[b][1])}"><i>?</i>${esc(BLIND[b][0])}</span>`;
+/* "" when at least one of the items has a known state, otherwise why nothing is known */
+const unseen = (nodes, svcs) => blind() || (nodes.some((n) => nodeStatus(n).s !== "unknown") || svcs.some((x) => svcStatus(x).s !== "unknown") ? "" : "none");
+const blindBanner = () => { const b = blind(); return b === "down" ? `<div class="banner bad">${unkChip(b)}<div><b>Monitoring is blind.</b> ${esc(BLIND.down[1])} ${esc(lastSeen())}</div></div>` : ""; };
 const levelOf = (al) => al.reduce((m, a) => Math.max(m, alertLevel(a)), 0);
 const incidents = (al) => al.filter((a) => alertLevel(a) > 0);
 const lvlChip = (l, label = l > 0 ? INC[l] : "All OK") => l > 0 ? `<span class="lvl l${l}" title="${INC[l]}"><i>${PNAME[l]}</i>${label ? esc(label.replace(/^P\d · /, "")) : ""}</span>` : (label ? `<span class="lvl l0" title="No incident">${esc(label)}</span>` : "");
@@ -415,14 +436,14 @@ PAGES.overview = () => {
   const siteCard = (s) => {
     const ns = inv.nodes.filter((n) => n.site === s.id), ss = inv.services.filter((x) => x.site === s.id);
     const a = counts(ns, nodeStatus), b = counts(ss, svcStatus);
-    const sal = al.filter((x) => x.site === s.id), lv = levelOf(sal);
+    const sal = al.filter((x) => x.site === s.id), lv = levelOf(sal), dark = lv ? "" : unseen(ns, ss);
     const worst = [...sal].sort((x, y) => alertLevel(y) - alertLevel(x))[0];
     const blds = ((s.buildings || []).length > 1 ? s.buildings : []).map((bd) => {
       const bal = sal.filter((x) => { const n = x.id && S.invAll.nodes.find((m) => m.id === x.id); const sv = x.kind === "svc" && S.invAll.services.find((m) => m.id === x.id); return n ? nodeBld(n) === bd.id : sv ? svcBld(sv) === bd.id : false; });
-      return `<button class="ghost sm" data-sk="building" data-sid="${esc(bd.id)}" title="Show only ${esc(bd.name)}">${lvlChip(levelOf(bal), bd.name)}</button>`;
+      return `<button class="ghost sm" data-sk="building" data-sid="${esc(bd.id)}" title="Show only ${esc(bd.name)}">${dark ? `<span class="lvl lu">${esc(bd.name)}</span>` : lvlChip(levelOf(bal), bd.name)}</button>`;
     }).join("");
-    return `<div class="wtile l${lv}">
-      <div class="wt-head"><span class="swatch" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b><span class="faint">${esc(s.title)}</span><span class="sp"></span>${lvlChip(lv) || '<span class="lvl l0">All OK</span>'}</div>
+    return `<div class="wtile ${dark ? "lu" : `l${lv}`}">
+      <div class="wt-head"><span class="swatch" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b><span class="faint">${esc(s.title)}</span><span class="sp"></span>${dark ? unkChip(dark) : lvlChip(lv)}</div>
       <div class="wt-why">${worst ? `${esc(worst.name)} — ${esc(worst.why)}${sal.length > 1 ? ` <span class="faint">+${sal.length - 1} more</span>` : ""}` : esc(s.summary)}</div>
       <div class="wt-nums"><span><b>${a.up}</b>/${ns.length} nodes up</span><span><b>${b.up}</b>/${ss.length} services up</span>${a.stopped ? `<span><b>${a.stopped}</b> stopped</span>` : ""}<span class="sp"></span><a href="#/devices?site=${s.id}">Devices</a><a href="#/services?site=${s.id}">Services</a></div>
       ${(s.buildings || []).length ? `<div class="wt-blds">${blds}</div>` : ""}
@@ -448,6 +469,7 @@ PAGES.overview = () => {
         <div class="kpi"><b>${pods.Running ?? "—"}</b><span>pods running</span></div>
         <div class="kpi"><b>${(S.m.lh || []).filter((v) => v.v === 1).length}/${(S.m.lh || []).length}</b><span>volumes healthy</span></div>
       </div>
+      ${inv.nodes.filter((n) => n.k8s).map((n) => [n, nodeLive(n)]).filter(([, l]) => l && l.mem != null).slice(0, 6).map(([n, l]) => meter(`${esc(n.name)} RAM`, l.mem, l.cpu != null ? `· CPU ${pct(l.cpu)}` : "")).join("")}
       ${apps.length ? `<h3 style="margin-top:14px">ArgoCD</h3>
       <div class="chips">${apps.map((a) => `<span class="pill ${a.health === "Healthy" && a.sync === "Synced" ? "ok" : a.health === "Degraded" ? "bad" : "warn"}" title="${esc(a.sync)} / ${esc(a.health)}">${esc(a.name)}</span>`).join("")}</div>` : ""}
     </div>
@@ -456,15 +478,11 @@ PAGES.overview = () => {
   <div class="hero">
     <h1>${esc((ICC().instance || {}).name || "Infra Command Center")}${scopeNote()}</h1>
     <p>${S.site === "all" ? `${inv.sites.length} site${inv.sites.length === 1 ? "" : "s"}, one view: inventory, live health, monitoring, plans and changes.` : esc([inv.sites[0].title, inv.sites[0].summary].filter(Boolean).join(" — "))}</p>
-    <div class="stats">
-      <div><b>${inv.nodes.length}</b><span>nodes</span></div>
-      <div><b>${inv.services.length}</b><span>services</span></div>
-      <div><b>${nc.up + sc.up}</b><span>healthy</span></div>
-      <div><b>${al.filter((a) => a.s === "down").length}</b><span>down</span></div>
-      <div><b>${al.filter((a) => a.s === "warn").length}</b><span>warnings</span></div>
-      ${apps.length && (!k8sSite() || inSiteStrict(k8sSite())) ? `<div><b>${apps.length}</b><span>ArgoCD apps</span></div>` : ""}
-    </div>
+    ${statTiles([[inv.nodes.length, "nodes", "#/devices"], [inv.services.length, "services", "#/services"], [nc.up + sc.up, "healthy"],
+      [al.filter((a) => a.s === "down").length, "down", "#/alarms"], [al.filter((a) => a.s === "warn").length, "warnings", "#/alarms"],
+      apps.length && (!k8sSite() || inSiteStrict(k8sSite())) && [apps.length, "ArgoCD apps", "#/k8s"]])}
   </div>
+  ${blindBanner()}
   <div class="wmap">${inv.sites.map(siteCard).join("")}</div>
   <div class="grid g2" style="margin-top:16px">
 ${ovCap()}${ovK8s()}
@@ -482,7 +500,14 @@ ${ovCap()}${ovK8s()}
 };
 function hero(title, sub, stats) {
   return `<div class="hero"><h1>${title}${scopeNote()}</h1><p>${sub}</p>
-    <div class="stats">${stats.filter(Boolean).map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("")}</div></div>`;
+    ${statTiles(stats)}</div>`;
+}
+/* key figures: [value, label, link]. A figure that counts trouble is coloured only when it is not zero. */
+const TROUBLE = [[/^(down|alarms|p1\b.*|failed|rejected|overdue|expired|revoked)$/i, "bad"], [/^(warnings?|p2\b.*|waiting on people|expir\w+ .*|not in inventory|unknown)$/i, "warn"]];
+function statTiles(stats) {
+  return `<div class="stats">${stats.filter(Boolean).map(([v, l, href]) => {
+    const t = String(v) === "0" ? "zero" : (TROUBLE.find(([re]) => re.test(l)) || [])[1] || "", tag = href ? "a" : "div";
+    return `<${tag} class="stat ${t}"${href ? ` href="${href}"` : ""}><b>${v}</b><span>${l}</span></${tag}>`; }).join("")}</div>`;
 }
 function trim(html, n) { const d = document.createElement("div"); d.innerHTML = html; const t = d.textContent; return t.length <= n ? html : esc(t.slice(0, n)) + "…"; }
 
@@ -525,8 +550,8 @@ PAGES.inventory = (params) => {
   return `${(() => { const c = counts(inv.nodes, nodeStatus); return hero("Inventory", "Every host, guest and device — live state from Proxmox, Kubernetes, windows_exporter and probes.", [[inv.nodes.length, "nodes"], [c.up, "up"], [c.down + c.warn, "alarms"], [c.stopped, "stopped (expected)"], [inv.nodes.filter((n) => ["physical", "nas"].includes(n.type)).length, "physical / NAS"], [inv.nodes.filter((n) => ["vm", "k3s", "lxc", "container"].includes(n.type)).length, "VMs & containers"], [d.unknown.length, "not in inventory"]]); })()}
   ${d.unknown.length ? `<div class="banner">${lvlChip(1, "")} ${d.unknown.length} Proxmox guest(s) are not in the inventory: ${d.unknown.map((g) => `<code>${esc(g.name)}</code> (${esc(g.id)} on ${esc(g.node)})`).join(", ")}</div>` : ""}
   <div class="filters">
-    <input type="search" id="q" placeholder="Search name, IP, role…" value="${esc(f.q)}">
-    <select data-f="type"><option value="all">All types</option>${types.map((t) => `<option value="${t}" ${f.type === t ? "selected" : ""}>${esc(typeName(t))}</option>`).join("")}</select>
+    <input type="search" id="q" aria-label="Search devices" placeholder="Search name, IP, role…" value="${esc(f.q)}">
+    <select data-f="type" aria-label="Device type"><option value="all">All types</option>${types.map((t) => `<option value="${t}" ${f.type === t ? "selected" : ""}>${esc(typeName(t))}</option>`).join("")}</select>
     ${seg("status", [["all", "Any state"], ["up", "Up"], ["problem", "Problems"], ["stopped", "Stopped"], ["unknown", "Unknown"]])}
     <span class="sp"></span><span class="faint">${rows.length} of ${inv.nodes.length}</span>
 
@@ -550,7 +575,7 @@ PAGES.services = (params) => {
   };
   return `${(() => { const c = counts(inv.services, svcStatus); const lat = inv.services.map((x) => byProbe("probeDur", x.id)).filter((v) => v != null); const tlsWarn = inv.services.filter((x) => { const t = byProbe("probeTls", x.id); return t != null && t < 14 * 86400 && x.tls !== "self-signed"; }).length;
   return hero("Services", "Every web UI and app — probed every 60 s, plus ArgoCD sync and health.", [[inv.services.length, "services"], [c.up, "up"], [c.down, "down"], [c.warn, "warnings"], [lat.length ? ms(lat.reduce((a, b) => a + b, 0) / lat.length) : "—", "avg response"], [tlsWarn, "TLS expiring"], [inv.services.filter((x) => x.argocd).length, "GitOps-managed"]]); })()}
-  <div class="filters"><input type="search" id="q" placeholder="Search services…" value="${esc(f.q)}"><span class="sp"></span><span class="faint">${list.length} services</span></div>
+  <div class="filters"><input type="search" id="q" aria-label="Search services" placeholder="Search services…" value="${esc(f.q)}"><span class="sp"></span><span class="faint">${list.length} services</span></div>
   ${inv.categories.map((c) => { const xs = list.filter((x) => x.category === c); return xs.length ? `<h3 class="cat">${esc(c)}</h3><div class="grid cards">${xs.map(card).join("")}</div>` : ""; }).join("")}`;
 };
 
@@ -719,15 +744,42 @@ PAGES.changelog = () => {
 /* ---------------- drawer ---------------- */
 const incSummary = (al) => {
   const inc = incidents(al), info = al.length - inc.length;
-  if (!al.length) return "No incidents — everything monitored is healthy.";
+  if (blind() === "down" || blind() === "off") return BLIND[blind()][1];
+  if (!al.length) return "No incidents. Everything that is monitored is healthy.";
   return `${inc.length ? `${inc.length} open incident${inc.length === 1 ? "" : "s"}, highest ${INC[levelOf(al)]}.` : "No incidents."}${info ? ` ${info} notice${info === 1 ? "" : "s"} without priority.` : ""}`;
 };
 PAGES.alarms = () => {
   const al = alerts(), lv = levelOf(al), n = (r) => al.filter((a) => alertLevel(a) === r).length;
   return `${hero("Alarms", `Everything monitored that is down or degraded right now, highest priority first. ${incSummary(al)}`, [[lv ? PNAME[lv] : "—", "highest priority"], [n(3), "P1 critical"], [n(2), "P2 high"], [n(1), "P3 low"], [n(0), "no priority"]])}
-  <div class="card">${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row">${a.id ? `<a href="#/item?id=${encodeURIComponent(a.id)}&t=alarms"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`}${sitePill(a.site)}<span class="sp"></span>${lvlChip(alertLevel(a)) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}</div></div></li>`).join("")}</ul>` : '<div class="empty">No incidents — everything monitored is healthy.</div>'}
-  <p class="faint" style="margin:12px 0 0;font-size:12px">${esc(AGENT())}'s diagnosis, fix and result for every <b>Check &amp; fix</b> are in <a href="#/hermes?f=alarms">Hermes › Alarms</a>. P1 critical: act now (outage) · P2 high: act today (something down, redundancy lost) · P3 low: plan a fix (degraded). Set <code>priority: P1 | P2 | P3 | none</code> on an inventory item to override.</p></div>`;
+  ${blindBanner()}
+  <div class="card">${al.length ? `<ul class="list">${al.map((a) => `<li>${dot(a.s)}<div style="flex:1"><div class="row">${a.id ? `<a href="#/item?id=${encodeURIComponent(a.id)}&t=alarms"><b>${esc(a.name)}</b></a>` : `<b>${esc(a.name)}</b>`}${sitePill(a.site)}<span class="sp"></span>${(alertLevel(a) > 0 && lvlChip(alertLevel(a))) || '<span class="faint" style="font-size:12px">no priority</span>'}${alarmAction(a)}</div><div class="muted">${esc(a.why)}${since(a)}</div></div></li>`).join("")}</ul>` : blind() ? `<div class="empty">${esc(BLIND[blind()][1])} ${esc(lastSeen())}</div>` : `<div class="alert-ok">${dot("up")} No incidents. Everything that is monitored is healthy.</div>`}
+  <p class="faint" style="margin:12px 0 0;font-size:12px">${esc(AGENT())}'s diagnosis, fix and result for every <b>Check &amp; fix</b> are in <a href="#/hermes?f=alarms">Hermes › Alarms</a>. P1 critical: act now (outage) · P2 high: act today (something down, redundancy lost) · P3 low: plan a fix (degraded). Set <code>priority: P1 | P2 | P3 | none</code> on an inventory item to override.</p></div>
+  ${alertCard()}`;
 };
+/* the server checks the same alarms every minute and tells people about them (icc_alerts.py) */
+S.sa = null;
+async function loadServerAlerts() { try { const r = await fetch("/papi/alerts", { credentials: "same-origin" }); if (r.ok) S.sa = await r.json(); } catch (_) { /* keep the last state */ } }
+function since(a) {
+  const o = S.sa && (S.sa.open[a.key] || S.sa.open[`${a.key}:${a.site}`]); if (!o) return "";
+  return ` <span class="faint">· for ${dur(Date.now() / 1000 - o.since)}${o.told ? " · reported" : ""}</span>`;
+}
+function alertCard() {
+  const x = S.sa; if (!x) return "";
+  const names = { hermes: `${AGENT()} webhook`, webhook: "Chat webhook", email: x.emailTo ? `E-mail (${x.emailTo})` : "E-mail" }, admin = S.me && S.me.role === "admin";
+  return `<div class="card" style="margin-top:14px"><div class="title"><h2>Notifications</h2>${!x.enabled ? '<span class="pill idle">off</span>' : x.channels.length ? '<span class="pill ok">on</span>' : '<span class="pill warn">nobody is told</span>'}<span class="sp"></span>
+      ${x.enabled && x.channels.length && admin ? `<button class="ghost sm" data-alert-test="1" ${S.saBusy ? "disabled" : ""}>${icon("send", "xs")}${S.saBusy ? "Sending…" : "Send a test"}</button>` : ""}</div>
+    ${!x.enabled ? `<div class="faint">${(ICC().features || {}).metrics ? "Switched off (ICC_ALERTS)." : "They need a metrics backend (ICC_METRICS_URL)."}</div>`
+      : `<div class="chips">${x.channels.map((c) => `<span class="pill">${esc(names[c] || c)}</span>`).join("")}</div>
+      <p class="faint" style="margin:${x.channels.length ? 10 : 0}px 0 0;font-size:12.5px">${x.channels.length ? `ICC checks every ${x.interval} s, also when no browser is open, and reports ${esc(x.minPriority)} and above when they start and end.` : "ICC checks also when no browser is open, but no channel is set. Set an e-mail address, a chat webhook or the Hermes webhook (docs/monitoring.md)."}
+      ${x.checkedAt ? `Last check ${esc(fmtTime(x.checkedAt * 1000))}${x.error ? `, <span class="bad-text">no answer: ${esc(x.error)}</span>` : ""}.` : ""}${x.undelivered ? ` <span class="bad-text">${x.undelivered} waiting to be delivered.</span>` : ""}</p>`}
+    ${S.saTest ? `<p style="margin:8px 0 0">${S.saTest.map((t) => `<span class="pill ${t.ok ? "ok" : "bad"}">${esc(names[t.channel] || t.channel)}: ${t.ok ? "sent" : esc(t.error)}</span>`).join(" ")}</p>` : ""}</div>`;
+}
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("[data-alert-test]")) return;
+  S.saBusy = true; S.saTest = null; render();
+  try { S.saTest = (await papi("POST", "/alerts/test", {})).results; } catch (ex) { S.saTest = [{ channel: "Test", ok: false, error: ex.message }]; }
+  S.saBusy = false; render();
+});
 const _invRaw = PAGES.inventory;
 PAGES.topology = (p) => { S.f.view = "tree"; return _invRaw(p); };
 PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
@@ -810,7 +862,9 @@ function route() {
   const [path, qs] = (location.hash.slice(2) || "").split("?");
   const name = PAGES[path] ? path : "overview";
   const params = Object.fromEntries(new URLSearchParams(qs || ""));
-  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.r === (GROUP_OF[name] || name)));
+  document.querySelectorAll("#nav a").forEach((a) => { const on = a.dataset.r === (GROUP_OF[name] || name); a.classList.toggle("active", on); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const nav = $("#nav"), on = nav && nav.querySelector("a.active"); // phones: the menu is one row, keep the open page in sight
+  if (on && nav.scrollWidth > nav.clientWidth && nav.dataset.at !== on.dataset.r) { nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2; nav.dataset.at = on.dataset.r; }
   return { name, params };
 }
 let current = null;
@@ -824,8 +878,9 @@ function render(keepFocus = false) {
   $("#app").innerHTML = PAGES[r.name](r.params);
   if (focus !== null) { const q = $("#q"); if (q) { q.focus(); q.setSelectionRange(focus, focus); } }
   const al = alerts();
-  { const lv = levelOf(al), inc = incidents(al).length;
-    $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="Overview › Alarms">${lv ? lvlChip(lv, "") : dot("up")}<span>${inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
+  { const lv = levelOf(al), inc = incidents(al).length, dk = unseen(S.inv.nodes, S.inv.services);
+    document.body.classList.toggle("blind", dk === "down");
+    $("#health-mini").innerHTML = `<button class="ghost health-btn" id="attn" title="${esc(dk ? BLIND[dk][1] : "Overview › Alarms")}" aria-label="Alarms: ${esc(inc ? `${inc} open` : dk ? BLIND[dk][0] : "all OK")}">${lv ? lvlChip(lv, "") : dk ? '<span class="lvl lu"><i>?</i></span>' : dot("up")}<span class="hb-tx">${dk && !inc ? esc(dk === "down" ? "Unknown · no metrics" : BLIND[dk][0]) : inc ? `${inc} incident${inc === 1 ? "" : "s"} · ${INC[lv].replace(/^P\d · /, "")}${dk === "down" ? " · partly unknown" : ""}` : al.length ? `All OK · ${al.length} notice${al.length === 1 ? "" : "s"}` : "All OK"}</span><span class="sp"></span>${icon("bell")}</button>`; }
   const ver = $("#icc-ver"); if (ver && ICC().version) ver.textContent = `InfraCommandCenter v${ICC().version}`;
   $("#updated").textContent = S.updated ? `Updated ${fmtTime(S.updated)}${S.m.failed ? ` · ${S.m.failed} queries failed` : ""}` : "";
   if (r.name === "docs" && window.ICCDocs) window.ICCDocs.afterRender();
@@ -986,6 +1041,19 @@ for (const ev of ["input", "change"]) document.addEventListener(ev, () => setTim
 document.addEventListener("keydown", (e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey) && edFor()?.editable()) { e.preventDefault(); saveActive(); } });
 window.addEventListener("hashchange", () => { SB.err = ""; SB.msg = ""; closeDrawer(); render(); window.scrollTo(0, 0); });
 
+/* ---------------- keyboard and screen readers ----------------
+ * Rows and cards that open something on click are reachable with Tab and open with Enter or Space, whoever renders
+ * them; a field without a label is named after its placeholder. */
+const KB = "[data-node], [data-task], li[data-job], tr[data-cfg], tr[data-ipnet]";
+function a11y(root) {
+  for (const el of root.querySelectorAll(KB)) if (!el.matches("a, button, input, [tabindex]")) { el.tabIndex = 0; if (!el.matches("tr")) el.setAttribute("role", "button"); }
+  for (const el of root.querySelectorAll("input[placeholder], textarea[placeholder]")) if (!el.hasAttribute("aria-label") && !el.closest("label")) el.setAttribute("aria-label", el.placeholder);
+}
+new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) a11y(n.parentElement || n); }).observe(document.body, { childList: true, subtree: true });
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(KB) && !e.target.matches("a, button")) { e.preventDefault(); e.target.click(); }
+});
+
 async function boot() {
   const saved = localStorage.getItem("theme"); if (saved) document.documentElement.dataset.theme = saved;
   try {
@@ -1001,10 +1069,10 @@ async function boot() {
   }
   catch (e) { $("#app").innerHTML = `<div class="card">Could not load the inventory: ${esc(e.message)}</div>`; return; }
   render();
-  await Promise.allSettled([loadMetrics(), loadDocs()]);
+  await Promise.allSettled([loadMetrics(), loadDocs(), loadServerAlerts()]);
   render();
   // the 30 s refresh never re-renders under a field being edited (it would take the focus) or a page with unsaved changes
-  setInterval(async () => { await loadMetrics(); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden
+  setInterval(async () => { await Promise.allSettled([loadMetrics(), loadServerAlerts()]); if (document.activeElement?.id !== "q" && !["monitoring", "docs"].includes(current) && $("#drawer").hidden
     && !document.activeElement?.closest?.("#app input, #app textarea, #app select, #app form, #app .filters") && !edFor()?.dirty()) render(); }, 30000);
   setInterval(async () => { await loadDocs(); }, 10 * 60000);
 }

@@ -1,6 +1,6 @@
 # Roadmap
 
-ICC is in **beta** (current release 0.6.1-beta). Priorities can change based on feedback, so open an issue to vote or propose. What shipped in each version is in the [changelog](CHANGELOG.md).
+ICC is in **beta** (current release 0.7.0-beta). Priorities can change based on feedback, so open an issue to vote or propose. What shipped in each version is in the [changelog](CHANGELOG.md).
 
 ## Shipped (0.1 – 0.5 alpha)
 - Single image (nginx + Python API), Helm chart and docker-compose
@@ -20,16 +20,20 @@ ICC is in **beta** (current release 0.6.1-beta). Priorities can change based on 
 - **Self-service onboarding** of BYOD endpoints without an MDM (Apple profile with SCEP, Windows script, Android and Linux guides); endpoints and identity groups under Policy
 - One Save button per page, with an unsaved-changes warning
 
+## Shipped (0.7 beta)
+- **Roles** (viewer, operator, administrator) and a separate switch for the AI, per person or directory group
+- **Access page** with the LDAP / Active Directory status, people and group search, group members, block and unblock
+- **Alarms without a browser**: chat webhook, e-mail or the Hermes webhook
+- Encrypted backup and restore, private AI chats, keyboard access, phone layout
+
 ## Next
 - **RADIUS and PKI, next steps** ([radius-pki.md](docs/radius-pki.md)): user certificates, auto-renewal of device certificates, OCSP
 - First-run wizard: create the configuration repository from the example, connect Git, invite the AI
-- Roles: viewer / operator / admin (who may start AI runs, who may edit the Planner)
 - Inventory discovery as a built-in AI task (subnet scan → pull request against inventory.yaml)
 - Pull-request mode for UI and AI changes, as an alternative to direct commits
 - Helm chart repository on GitHub Pages, signed images (cosign), SBOM
 
 ## Later
-- Alert routing (e-mail, chat platforms) from ICC alarms without the AI in the loop
 - Backup status as a first-class view (Proxmox Backup Server, restic, Synology)
 - Certificate and domain expiry overview
 - Multi-cluster Kubernetes views

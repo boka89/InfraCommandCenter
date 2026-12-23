@@ -17,6 +17,7 @@ Helm values map to these variables in `charts/infra-command-center/templates/dep
 | `ICC_DATA_DIR` | `/data` | Data volume: repository clone, chat transcripts, job history, audit log ([what lives there](architecture.md#where-state-lives)) |
 | `ICC_SESSION_SECRET` | generated, stored in `/data` | HMAC key for session cookies |
 | `ICC_SESSION_TTL` | `43200` | Session lifetime in seconds |
+| `ICC_TRUSTED_PROXIES` | – (chart with ingress: private networks) | Addresses or networks of the reverse proxies in front of ICC. Only they may set the client address (`X-Forwarded-For`) used by the sign-in lockout and log |
 | `ICC_COOKIE_SECURE` | `true` | Set `false` only for plain-HTTP testing |
 | `ICC_PORT` / `ICC_SD_PORT` / `ICC_API_PORT` | `8080` / `8081` / `8090` | Web, internal probe-target and API ports. Non-numeric values (Kubernetes service links such as `tcp://...`) are ignored |
 | `ICC_API_BIND` | `127.0.0.1` | Address the API listens on. Only nginx in the same container needs to reach it |
@@ -53,12 +54,27 @@ See [auth.md](auth.md): `ICC_AUTH_PROVIDERS` (default `local`), `ICC_ADMIN_USER`
 | `ICC_HERMES_URL`, `ICC_HERMES_API_KEY` | Hermes Agent API server and its `API_SERVER_KEY` |
 | `ICC_HERMES_AUTO_APPROVE` | `true` (default): approval prompts of ICC-started runs are answered automatically |
 | `ICC_HERMES_LOST_S` | `1800` (default): how long the agent may be unreachable before ICC gives a running run up as failed |
-| `ICC_NOTIFY_URL`, `ICC_NOTIFY_SECRET` | Optional Hermes webhook route (HMAC) for "task started / finished" notices to chat platforms |
+| `ICC_NOTIFY_URL`, `ICC_NOTIFY_SECRET` | Optional Hermes webhook route (HMAC) for "task started / finished" notices and alarms to chat platforms |
 | `ICC_METRICS_URL` | Prometheus-compatible query API (VictoriaMetrics, Prometheus, Mimir, Thanos) |
 | `ICC_METRICS_AUTH_HEADER` | Optional `Authorization` header value for the metrics backend |
 | `ICC_GRAFANA_URL` | Grafana URL (bundled: `<public url>/grafana`); its origin is allowed in the CSP `frame-src`, so public dashboards can be embedded |
 | `ICC_DOCS_DIR` | Repo-relative folder of the integrated docs (default `<config path>/docs`) |
 | `ICC_DOCS_URL` | Legacy: external MkDocs site whose `search/search_index.json` is searched when the repo has no docs folder |
+
+### Alarms and backup
+
+See [monitoring.md](monitoring.md#alarms-without-a-browser) and [operations.md](operations.md#backup-and-restore).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ICC_ALERTS` | `true` | Check the alarms on the server and report them |
+| `ICC_ALERT_MIN_PRIORITY` | `P2` | Report this priority and above (`P1`, `P2`, `P3`) |
+| `ICC_ALERT_INTERVAL_S` | `60` | Seconds between checks |
+| `ICC_ALERT_WEBHOOK_URL` | – | Incoming webhook of Discord, Slack, Mattermost or Teams (a secret) |
+| `ICC_ALERT_EMAIL_TO` | – | Comma-separated recipients |
+| `ICC_SMTP_HOST`, `ICC_SMTP_PORT`, `ICC_SMTP_TLS` | –, `587`, `starttls` | Mail server; TLS `starttls`, `ssl` or `none` |
+| `ICC_SMTP_FROM`, `ICC_SMTP_USER`, `ICC_SMTP_PASSWORD` | – | Sender and sign-in |
+| `ICC_BACKUP_PASSPHRASE` | – | For `icc_api.py backup` / `restore` without a prompt |
 
 ### PKI (certificate authority for RADIUS EAP-TLS)
 
@@ -72,7 +88,7 @@ See [radius-pki.md](radius-pki.md). Without `ICC_PKI_URL` the Policy menu and th
 | `ICC_PKI_PROVISIONER_KID`, `ICC_PKI_PROVISIONER_KID_FILE` | Its key id (thumbprint), as a value or a file |
 | `ICC_PKI_PROVISIONER_KEY_FILE` | Its private key (EC P-256, PEM). ICC signs 5-minute one-time tokens with it to issue and revoke |
 | `ICC_PKI_CERT_DAYS` | `365` (default): validity of device certificates; the form allows 1–730 days |
-| `ICC_PKI_ADMINS` | Comma-separated sign-in names allowed to issue and revoke. Empty (default): everyone who can sign in |
+| `ICC_PKI_ADMINS` | Comma-separated sign-in names allowed to issue and revoke. Empty (default): every administrator |
 | `ICC_PKI_CRL_REFRESH_S` | `1800` (default): how often ICC fetches the CRL and CA certificates from step-ca (also right after every revocation) |
 
 ### Onboarding (endpoints, BYOD)

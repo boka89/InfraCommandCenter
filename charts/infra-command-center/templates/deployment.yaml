@@ -14,7 +14,7 @@ spec:
     metadata:
       labels: {{- include "icc.selector" . | nindent 8 }}
       annotations:
-        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "extraEnv" "publicUrl" "pki" "radius") | sha256sum }}
+        checksum/values: {{ toJson (pick .Values "config" "auth" "ai" "monitoring" "docs" "alerts" "trustedProxies" "extraEnv" "publicUrl" "pki" "radius") | sha256sum }}
     spec:
       # Kubernetes would inject ICC_PORT=tcp://... etc. for a Service named "icc": keep the ICC_* namespace clean
       enableServiceLinks: false
@@ -43,6 +43,9 @@ spec:
             {{- end }}
           env:
             - {name: ICC_PUBLIC_URL, value: {{ .Values.publicUrl | quote }}}
+            {{- $proxies := .Values.trustedProxies }}
+            {{- if and .Values.ingress.enabled (not $proxies) }}{{- $proxies = list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" }}{{- end }}
+            - {name: ICC_TRUSTED_PROXIES, value: {{ join " " $proxies | quote }}}
             - {name: ICC_CONFIG_REPO, value: {{ .Values.config.repo | quote }}}
             - {name: ICC_CONFIG_BRANCH, value: {{ .Values.config.branch | quote }}}
             - {name: ICC_CONFIG_PATH, value: {{ .Values.config.path | quote }}}
@@ -106,6 +109,24 @@ spec:
             - {name: ICC_NOTIFY_URL, value: {{ .Values.ai.notify.url | quote }}}
             - {name: ICC_NOTIFY_SECRET, valueFrom: {secretKeyRef: {name: {{ .Values.ai.notify.existingSecret }}, key: notify-secret}}}
             {{- end }}
+            {{- with .Values.alerts }}
+            - {name: ICC_ALERTS, value: {{ .enabled | quote }}}
+            - {name: ICC_ALERT_MIN_PRIORITY, value: {{ .minPriority | quote }}}
+            {{- if .webhook.existingSecret }}
+            - {name: ICC_ALERT_WEBHOOK_URL, valueFrom: {secretKeyRef: {name: {{ .webhook.existingSecret }}, key: url}}}
+            {{- end }}
+            {{- if .email.host }}
+            - {name: ICC_ALERT_EMAIL_TO, value: {{ join "," .email.to | quote }}}
+            - {name: ICC_SMTP_HOST, value: {{ .email.host | quote }}}
+            - {name: ICC_SMTP_PORT, value: {{ .email.port | quote }}}
+            - {name: ICC_SMTP_TLS, value: {{ .email.tls | quote }}}
+            - {name: ICC_SMTP_FROM, value: {{ .email.from | quote }}}
+            {{- with .email.existingSecret }}
+            - {name: ICC_SMTP_USER, valueFrom: {secretKeyRef: {name: {{ . }}, key: user}}}
+            - {name: ICC_SMTP_PASSWORD, valueFrom: {secretKeyRef: {name: {{ . }}, key: password}}}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - {name: ICC_METRICS_URL, value: {{ include "icc.metricsUrl" . | quote }}}
             - {name: ICC_GRAFANA_URL, value: {{ include "icc.grafanaUrl" . | quote }}}
             - {name: ICC_DOCS_URL, value: {{ .Values.docs.url | quote }}}
@@ -136,13 +157,20 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          startupProbe:             # the first clone of the config repository may take a while
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
-          livenessProbe:
+            timeoutSeconds: 5
+          livenessProbe:            # /healthz asks the API: a hung API is restarted after about two minutes
             httpGet: {path: /healthz, port: http}
-            initialDelaySeconds: 20
             periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - {name: data, mountPath: /data}

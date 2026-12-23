@@ -19,14 +19,18 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
+import icc_access
+import icc_alerts
+import icc_backup
 import icc_docs
 import icc_ipam
+import icc_ldap
 import icc_onboard
 import icc_pki
 import icc_radius
 import icc_radius_policy
 
-VERSION = os.environ.get("ICC_VERSION", "0.6.1-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.7.0-beta")
 E = os.environ.get
 
 
@@ -55,19 +59,6 @@ GIT_WEB = E("ICC_GIT_WEB", "")                        # e.g. https://github.com/
 # ---- auth
 PROVIDERS = [p.strip() for p in E("ICC_AUTH_PROVIDERS", "local").lower().split(",") if p.strip()]
 USERS_FILE = E("ICC_USERS_FILE", "/etc/icc/users.yaml")
-LDAP_URLS = E("ICC_LDAP_URLS", "").split()
-LDAP_MODE = E("ICC_LDAP_MODE", "ad")                  # ad (bind as user@domain) | search (service bind + search)
-LDAP_DOMAIN = E("ICC_LDAP_DOMAIN", "")
-LDAP_BASE = E("ICC_LDAP_BASE_DN", "")
-LDAP_GROUP = E("ICC_LDAP_GROUP_DN", "")
-LDAP_BIND_DN = E("ICC_LDAP_BIND_DN", "")
-LDAP_BIND_PW = E("ICC_LDAP_BIND_PASSWORD", "")
-LDAP_FILTER = E("ICC_LDAP_USER_FILTER", "(uid={user})")
-LDAP_NAME_ATTR = E("ICC_LDAP_NAME_ATTR", "displayName")
-LDAP_CA = E("ICC_LDAP_CA_FILE", "")
-LDAP_TLS_NAMES = E("ICC_LDAP_TLS_NAMES", "").split()
-LDAP_STARTTLS = flag("ICC_LDAP_STARTTLS")
-LDAP_LABEL = E("ICC_LDAP_LABEL", "Directory account")
 OIDC_ISSUER = E("ICC_OIDC_ISSUER", "").rstrip("/")
 OIDC_CLIENT = E("ICC_OIDC_CLIENT_ID", "")
 OIDC_SECRET = E("ICC_OIDC_CLIENT_SECRET", "")
@@ -95,7 +86,54 @@ JOBS_FILE = os.path.join(DATA, "jobs.json")
 AUDIT_FILE = os.path.join(DATA, "audit.jsonl")       # sign-in accounting: personal data stays on the volume, not in Git
 CHAT_ROOT = os.path.join(DATA, "chats")
 audit_lock = threading.Lock()
-git_lock = threading.RLock()
+git_lock = threading.RLock()      # the working tree; held only for local file/Git work, never while waiting for the network
+
+
+class GitWrite:
+    """`with git_write:` around a whole write (pull, edit, commit, push). Writers queue on their own lock; the working
+    tree lock is given back while Git talks to the remote (offline()), so a slow remote never blocks readers."""
+
+    def __init__(self):
+        self.lock, self.owner = threading.RLock(), None
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.owner = threading.get_ident()
+        self.depth = getattr(self, "depth", 0) + 1
+        git_lock.acquire()
+
+    def __exit__(self, *exc):
+        git_lock.release()
+        self.depth -= 1
+        if not self.depth:
+            self.owner = None
+        self.lock.release()
+
+    def network(self, fn):
+        """run fn() without the tree lock when this thread is the writer"""
+        if self.owner != threading.get_ident():
+            return fn()
+        saved = git_lock._release_save()  # what threading.Condition does: drops every recursion level at once
+        try:
+            return fn()
+        finally:
+            git_lock._acquire_restore(saved)
+
+
+git_write = GitWrite()
+_stuck_since = [0.0]
+
+
+def repo_stuck_s():
+    """how long the working tree lock has been unavailable (0 = free). Local Git work takes milliseconds."""
+    if git_lock.acquire(timeout=2):
+        git_lock.release()
+        _stuck_since[0] = 0.0
+        return 0.0
+    _stuck_since[0] = _stuck_since[0] or time.time()
+    return time.time() - _stuck_since[0]
+
+
 jobs_lock = threading.Condition()
 chat_lock = threading.RLock()
 JOBS = {}
@@ -288,65 +326,29 @@ def local_login(user, password):
     return (str(u.get("name") or u["login"]), None) if check_password(password, u["password_hash"]) else (None, "invalid")
 
 
-# ------------------------------------------------------------------ LDAP / Active Directory
-def ldap_login(user, password):
-    """-> (display_name, None) on success, (None, reason) otherwise."""
-    from ldap3 import Connection, Server, Tls
-    from ldap3.utils.conv import escape_filter_chars
-    if not password or not LDAP_URLS:
-        return None, "invalid"
-    tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=LDAP_CA or None, valid_names=LDAP_TLS_NAMES or None)
-    last = "unreachable"
+# ------------------------------------------------------------------ sign-in lockout
+FAIL_WINDOW = 300
+FAIL_LIMITS = (("ip+user", 5), ("ip", 30), ("user", 50))   # failures in 5 minutes: one person's typos never lock out the office
+fails_lock = threading.Lock()
 
-    def conn(srv, who, pw):
-        c = Connection(srv, user=who, password=pw, receive_timeout=10)
-        if LDAP_STARTTLS:
-            c.open()
-            c.start_tls()
-        return c
 
-    for url in LDAP_URLS:
-        try:
-            srv = Server(url, use_ssl=url.startswith("ldaps://"), tls=tls, connect_timeout=5)
-            if LDAP_MODE == "ad":
-                c = conn(srv, f"{user}@{LDAP_DOMAIN}" if LDAP_DOMAIN else user, password)
-            else:
-                c = conn(srv, LDAP_BIND_DN or None, LDAP_BIND_PW or None)
-            if not c.bind():
-                if c.result.get("description") == "invalidCredentials":
-                    return None, "invalid"   # don't retry on another server (lockout counter)
-                last = c.result.get("description") or "bind failed"
-                continue
-            uf = escape_filter_chars(user)
-            ax = access_signin()
-            groups = [LDAP_GROUP] + ax["groups"] if LDAP_GROUP else []
-            if LDAP_MODE == "ad":
-                flt = "(&(objectCategory=person)(objectClass=user)(sAMAccountName=%s)(!(userAccountControl:1.2.840.113556.1.4.803:=2))" % uf
-                if groups and user.lower() not in ax["users"]:
-                    flt += "(|%s)" % "".join("(memberOf:1.2.840.113556.1.4.1941:=%s)" % escape_filter_chars(g) for g in groups)
-                flt += ")"
-            else:
-                flt = LDAP_FILTER.replace("{user}", uf)
-                if groups and user.lower() not in ax["users"]:
-                    flt = "(&%s(|%s))" % (flt, "".join("(memberOf=%s)" % escape_filter_chars(g) for g in groups))
-            c.search(LDAP_BASE, flt, attributes=[LDAP_NAME_ATTR])
-            ent = c.entries[0] if c.entries else None
-            if not ent:
-                c.unbind()
-                return None, "not in group" if LDAP_GROUP else "unknown"
-            dn = ent.entry_dn
-            name = str(getattr(ent, LDAP_NAME_ATTR, "") or user)
-            c.unbind()
-            if LDAP_MODE != "ad":  # verify the password by binding as the user
-                uc = conn(srv, dn, password)
-                if not uc.bind():
-                    return None, "invalid"
-                uc.unbind()
-            return name, None
-        except Exception as ex:  # network/TLS -> try the next server
-            last = f"{type(ex).__name__}: {ex}"
-            log("ldap", url, last)
-    return None, last
+def _fail_keys(ip, user):
+    return {"ip+user": f"{ip}|{user}", "ip": ip, "user": f"|{user}"}
+
+
+def locked_out(ip, user):
+    now, keys = time.time(), _fail_keys(ip, user)
+    with fails_lock:
+        for k in [k for k, v in FAILS.items() if v[-1] < now - FAIL_WINDOW]:
+            del FAILS[k]
+        return any(sum(t > now - FAIL_WINDOW for t in FAILS.get(keys[k], [])) >= n for k, n in FAIL_LIMITS)
+
+
+def failed_signin(ip, user):
+    with fails_lock:
+        for k in _fail_keys(ip, user).values():
+            FAILS.setdefault(k, []).append(time.time())
+            del FAILS[k][:-60]
 
 
 # ------------------------------------------------------------------ OpenID Connect (authorization code + PKCE)
@@ -407,12 +409,17 @@ def oidc_finish(handler, code, st):
     login = re.sub(r"[^a-z0-9._@-]", "_", login)[:64]
     if not login:
         raise PermissionError("no user name claim")
-    ax = access_signin()
-    if OIDC_GROUPS and not set(groups) & set(OIDC_GROUPS + ax["groups"]) and login not in ax["users"]:
+    groups = [str(g) for g in groups]
+    rules = access_rules()["rules"]
+    extra = {icc_access.norm(x["name"]) for x in rules if x["type"] == "group"}
+    if OIDC_GROUPS and not set(groups) & set(OIDC_GROUPS) and not {icc_access.norm(g) for g in groups} & extra \
+            and login not in {x["name"] for x in rules if x["type"] == "user"}:
         raise PermissionError("not in an allowed group")
-    if login in ax["blocked"]:
-        raise PermissionError("access removed on the Access page")
-    return login, str(claims.get("name") or login)
+    name = str(claims.get("name") or login)
+    icc_access.remember(login, name, "oidc", groups, mail=str(claims.get("email") or ""))
+    if access_of({"u": login, "v": "oidc"})["role"] == "none":
+        raise PermissionError("you have no access to ICC (Access page)")
+    return login, name
 
 
 # ------------------------------------------------------------------ Git
@@ -446,7 +453,7 @@ def remote_url():
 
 _last_fetch = [0.0]
 SYNC_S = max(5, int(E("ICC_GIT_SYNC_S", "15") or 15))   # background pull interval
-fetch_lock = threading.Lock()                           # one git fetch at a time (lock order: git_lock -> fetch_lock)
+fetch_lock = threading.Lock()                           # one git fetch at a time (lock order: git_write -> git_lock -> fetch_lock)
 SYNC = {"ok": None, "at": 0.0, "error": "", "head": ""}  # last background sync, shown by /papi/health
 
 
@@ -464,7 +471,7 @@ def repo_watcher():
             continue
         try:
             _fetch()
-            with git_lock:  # short: only a local reset, and never in the middle of a write (writes hold git_lock)
+            with git_write:  # never in the middle of a write; only a local reset, so readers barely wait
                 remote = _git("rev-parse", f"refs/remotes/origin/{BRANCH}").strip()
                 if remote != _git("rev-parse", "HEAD", check=False).strip():
                     _git("reset", "-q", "--hard", remote)  # same as before: the remote wins (a write that lost a push race was reported as failed)
@@ -494,9 +501,9 @@ def repo_sync(force=False):
             _git("-c", "user.name=ICC", "-c", f"user.email={GIT_EMAIL}", "commit", "-q", "-m", "Initial ICC configuration (example)")
             log("local config repo created from", SEED_DIR)
     # reads: local copy only (repo_watcher pulls in the background). Writes (force=True) pull first so they
-    # build on the latest commit; they hold git_lock, so the watcher never resets under them.
+    # build on the latest commit; they hold git_write, so the watcher never resets under them.
     if REPO and (force or not _git("rev-parse", "-q", "--verify", "HEAD", check=False).strip()):
-        _fetch()
+        git_write.network(_fetch)
         _git("reset", "-q", "--hard", f"refs/remotes/origin/{BRANCH}")
         _last_fetch[0] = time.time()
 
@@ -509,11 +516,15 @@ def commit_push(sess, message, paths):
     _git("-c", f"user.name={sess['n']} via ICC", "-c", f"user.email={GIT_EMAIL}", "commit", "-q", "-m", message)
     if not REPO:
         return True
-    push = _git("push", "-q", "origin", f"HEAD:{BRANCH}", check=False)
     head = _git("rev-parse", "HEAD").strip()
-    ok = _git("ls-remote", "origin", BRANCH, check=False).split()[:1] == [head]
+
+    def publish():
+        out = _git("push", "-q", "origin", f"{head}:refs/heads/{BRANCH}", check=False)
+        return out, _git("ls-remote", "origin", f"refs/heads/{BRANCH}", check=False).split()[:1] == [head]
+    push, ok = git_write.network(publish)
     if not ok:
         log("push failed / race", push)
+        _git("reset", "-q", "--hard", f"refs/remotes/origin/{BRANCH}", check=False)  # readers must not keep seeing a change that was refused
         _last_fetch[0] = 0
     return ok
 
@@ -726,7 +737,7 @@ def validate(b, partial_from=None):
 def edit_todo(sess, op, body):
     """op: create | update | delete. Re-applies once on a push race."""
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             lines, tasks, sections = read_todo()
             if op == "create":
@@ -796,11 +807,9 @@ def _acc_file(name):
 def read_access():
     d = _acc_file("access.yaml")
     ppl = d.get("people") or {}
-    icc = ppl.get("icc") or {}
-    low = lambda xs: sorted({str(x).strip().lower() for x in xs or [] if str(x).strip()})
     return {"people": {"discord": [{"id": str(x.get("id")), "name": str(x.get("name") or ""), "added": str(x.get("added") or ""), "by": str(x.get("by") or "")}
                                    for x in ppl.get("discord") or [] if isinstance(x, dict) and DISCORD_ID.fullmatch(str(x.get("id")))],
-                       "icc": {"groups": [str(g) for g in icc.get("groups") or [] if str(g).strip()], "users": low(icc.get("users")), "blocked": low(icc.get("blocked"))}},
+                       "icc": access_rules()},
             "agent": {"disabledToolsets": sorted({str(t) for t in (d.get("agent") or {}).get("disabledToolsets") or [] if TOOLSET_RX.fullmatch(str(t))}),
                       # documented access the host cannot discover (vault accounts, API users, service accounts…); edited in Git
                       "systems": [{k: str(x.get(k) or "") for k in ("name", "how", "scope", "where")} for x in (d.get("agent") or {}).get("systems") or []
@@ -808,115 +817,165 @@ def read_access():
             "exists": bool(d)}
 
 
-def access_signin():
-    i = read_access()["people"]["icc"]
-    return {"groups": i["groups"], "users": i["users"], "blocked": i["blocked"]}
+_rules_cache = {}
 
 
-def access_view():
+def access_rules():
+    """roles, AI access and blocked users; parsed once per version of access.yaml (asked on every request)"""
+    d = _acc_file("access.yaml")
+    if _rules_cache.get("raw") is not d:
+        _rules_cache.update(raw=d, cfg=icc_access.parse((d.get("people") or {}).get("icc")))
+    return _rules_cache["cfg"]
+
+
+def is_breakglass(login, via):
+    return bool(login) and login == (E("ICC_ADMIN_USER") or "").lower() and via == "local"
+
+
+def access_of(sess, cfg=None):
+    """{role, ai, why, by} of a session, worked out on every request: a change on the Access page counts at once"""
+    login, via = sess["u"], sess.get("v", "")
+    return icc_access.effective(cfg or access_rules(), login, icc_access.person(login, via).get("groups"), is_breakglass(login, via))
+
+
+def is_admin(sess):
+    return access_of(sess)["role"] == "admin"
+
+
+def can_manage(sess):
+    """certificates, RADIUS, endpoints: administrators, optionally narrowed down with ICC_PKI_ADMINS"""
+    return is_admin(sess) and icc_pki.can_manage(sess["u"])
+
+
+def access_people():
+    """everyone ICC knows: local accounts, people who signed in, and users named in a rule; with what they may do now"""
+    cfg, out, seen = access_rules(), [], set()
+
+    def add(login, name, via, groups, at, dn="", mail=""):
+        seen.add(login)
+        out.append({"login": login, "name": name, "via": via, "groups": [{"name": g, "cn": icc_access.cn(g)} for g in groups], "at": at, "dn": dn, "mail": mail,
+                    "breakglass": is_breakglass(login, via), **icc_access.effective(cfg, login, groups, is_breakglass(login, via))})
+    ppl = icc_access.people()
+    for u in local_users().values() if "local" in PROVIDERS else []:
+        login = str(u["login"]).lower()
+        add(login, str(u.get("name") or login), "local", [], next((p["at"] for p in ppl if p["login"] == login and p["via"] == "local"), 0))
+    for p in ppl:
+        if p["via"] != "local":
+            add(p["login"], p["name"], p["via"], p["groups"], p["at"], p.get("dn", ""), p.get("mail", ""))
+    for login in [r["name"] for r in cfg["rules"] if r["type"] == "user"] + cfg["blocked"]:
+        if login not in seen:
+            add(login, "", "", [], 0)
+    return sorted(out, key=lambda x: (-icc_access.rank(x["role"]), (x["name"] or x["login"]).lower()))
+
+
+def access_etag():
+    try:
+        with open(fp("access.yaml"), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:16]
+    except FileNotFoundError:
+        return ""
+
+
+def access_view(sess):
     a = read_access()
     st = _acc_file("access-status.yaml")
     applied = st.get("applied") or {}
     want_d = sorted(x["id"] for x in a["people"]["discord"])
     want_t = a["agent"]["disabledToolsets"]
-    return {"access": a, "status": st, "file": rp("access.yaml"), "statusFile": rp("access-status.yaml"),
+    return {"access": a, "etag": access_etag(), "status": st, "file": rp("access.yaml"), "statusFile": rp("access-status.yaml"),
             "pending": {"discord": bool(st) and sorted(str(x) for x in applied.get("discord") or []) != want_d,
                         "toolsets": bool(st) and sorted(applied.get("disabledToolsets") or []) != want_t},
-            "signin": {"providers": PROVIDERS, "admin": (E("ICC_ADMIN_USER") or "").lower(), "localUsers": sorted(local_users()),
-                       "ldapGroup": LDAP_GROUP if "ldap" in PROVIDERS else "", "ldapUrls": len(LDAP_URLS) if "ldap" in PROVIDERS else 0,
-                       "oidcGroups": OIDC_GROUPS if "oidc" in PROVIDERS else [], "agent": bool(HERMES)},
+            "me": sess["u"], "people": access_people(),
+            "signin": {"providers": PROVIDERS, "admin": (E("ICC_ADMIN_USER") or "").lower() if "local" in PROVIDERS else "",
+                       "ldap": "ldap" in PROVIDERS, "canBrowse": "ldap" in PROVIDERS and icc_ldap.can_browse(),
+                       "ldapGroup": icc_ldap.GROUP if "ldap" in PROVIDERS else "",
+                       "oidc": {"issuer": OIDC_ISSUER, "groupsClaim": OIDC_GROUPS_CLAIM, "allowedGroups": OIDC_GROUPS} if "oidc" in PROVIDERS else None,
+                       "sessionHours": round(SESSION_TTL / 3600, 1), "agent": bool(HERMES)},
             "history": git_history(rp("access.yaml"), 12)}
 
 
-ACCESS_HEAD = """# Access to the AI agent (Hermes): who can use it and what it may use. Edited on the ICC Access page; every
-# change is a commit. people.icc is applied by ICC at sign-in; people.discord and agent.disabledToolsets are applied
-# on the agent host by hermes_access_sync.py, which reports back in access-status.yaml.
+def access_search(q):
+    """directory users and groups for the picker; users come with what they may do now"""
+    cfg, out = access_rules(), []
+    for x in icc_ldap.search(q):
+        if x["type"] == "user":
+            groups = x.pop("groups")
+            x.update(icc_access.effective(cfg, x["login"], groups), groups=[icc_access.cn(g) for g in groups][:20])
+        out.append(x)
+    return out
+
+
+def directory_refresh():
+    """with a service account: keep the groups of everyone who signed in current, so that a change in the directory
+    reaches ICC within minutes instead of at the next sign-in"""
+    while True:
+        time.sleep(300)
+        for p in [x for x in icc_access.people() if x["via"] == "ldap" and time.time() - x["at"] < SESSION_TTL + 600]:
+            try:
+                u = icc_ldap.lookup(p["login"])
+                if u and sorted(u["groups"]) != sorted(p["groups"]):
+                    icc_access.remember(p["login"], u["name"] or p["name"], "ldap", u["groups"], u["dn"], u["mail"], signin=False)
+                    log("directory groups changed", p["login"])
+            except Exception as ex:  # noqa: BLE001 - directory not reachable: keep what we know
+                log("directory refresh", str(ex)[:200])
+                break
+
+
+ACCESS_HEAD = """# Access to ICC and its AI agent. Edited on the ICC Access page; every change is a commit.
+# people.icc (roles, AI access, blocked users) is applied by ICC on every request. people.discord and
+# agent.disabledToolsets are applied on the agent host by hermes_access_sync.py, which reports in access-status.yaml.
 """
 
 
-def edit_access(sess, b):
-    """b: {op: add|remove, kind: discord|group|user|block|toolset, value, name}"""
-    op, kind = str(b.get("op") or ""), str(b.get("kind") or "")
-    val = clean(b.get("value"), 300).strip()
-    name = clean(b.get("name"), 60).strip()
-    if op not in ("add", "remove") or kind not in ("discord", "group", "user", "block", "toolset"):
-        raise ValueError("op")
-    if kind == "discord" and not DISCORD_ID.fullmatch(val):
-        raise ValueError("A Discord user ID is the 17–20 digit number (Discord › Settings › Advanced › Developer mode, then right-click the user › Copy User ID).")
-    if kind in ("user", "block") and not re.fullmatch(r"[a-z0-9._@-]{1,64}", val.lower()):
-        raise ValueError("Use the sign-in name (e.g. jdoe).")
-    if kind == "group" and not re.fullmatch(r"[^\n\r()*\\]{2,300}", val):
-        raise ValueError("Use the group's distinguished name (CN=…,OU=…,DC=…) or the SSO group name.")
-    if kind == "toolset" and not TOOLSET_RX.fullmatch(val):
-        raise ValueError("toolset")
-    if kind in ("user", "block"):
-        val = val.lower()
-    if kind == "block" and op == "add":
-        if val == sess["u"]:
-            raise ValueError("You cannot remove your own access.")
-        if val == (E("ICC_ADMIN_USER") or "").lower():
-            raise ValueError("The break-glass admin cannot be removed here.")
+def save_access(sess, b):
+    """the whole Access page in one commit. b: {etag, default, rules, blocked, discord: [{id, name}], disabledToolsets}"""
+    today = time.strftime("%Y-%m-%d")
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
-            raw = {}
-            try:
-                with open(fp("access.yaml"), encoding="utf-8") as fh:
-                    raw = yaml.safe_load(fh) or {}
-            except FileNotFoundError:
-                pass
-            ppl = raw.setdefault("people", {}) or {}
-            raw["people"] = ppl
-            disc = ppl.setdefault("discord", []) or []
-            icc = ppl.setdefault("icc", {}) or {}
-            ppl["discord"], ppl["icc"] = disc, icc
-            ag = raw.setdefault("agent", {}) or {}
-            raw["agent"] = ag
-            lists = {"group": icc.setdefault("groups", []), "user": icc.setdefault("users", []), "block": icc.setdefault("blocked", []),
-                     "toolset": ag.setdefault("disabledToolsets", [])}
-            if kind == "discord":
-                cur = next((x for x in disc if str(x.get("id")) == val), None)
-                if op == "add":
-                    if cur:
-                        raise ValueError("This Discord user already has access.")
-                    disc.append({"id": val, "name": name or val, "added": time.strftime("%Y-%m-%d"), "by": sess["n"]})
-                    what = f"Discord user {name or val} ({val}) can now use {assistant_name()}"
-                else:
-                    if not cur:
-                        raise ValueError("Not in the list.")
-                    if len(disc) == 1:
-                        raise ValueError("At least one Discord user must keep access (an empty list would leave the agent unmanaged).")
-                    disc.remove(cur)
-                    name = cur.get("name") or val
-                    what = f"Discord user {name} ({val}) can no longer use {assistant_name()}"
-            else:
-                lst = lists[kind]
-                lst[:] = [x for x in lst if x is not None]
-                has = any(str(x).lower() == val.lower() for x in lst)
-                if op == "add":
-                    if has:
-                        raise ValueError("Already in the list.")
-                    lst.append(val)
-                else:
-                    if not has:
-                        raise ValueError("Not in the list.")
-                    lst[:] = [x for x in lst if str(x).lower() != val.lower()]
-                what = {("group", "add"): f"group {val} may sign in to ICC (and use {assistant_name()})",
-                        ("group", "remove"): f"group {val} removed from the extra ICC sign-in groups",
-                        ("user", "add"): f"user {val} may sign in to ICC (and use {assistant_name()})",
-                        ("user", "remove"): f"user {val} removed from the extra ICC sign-in users",
-                        ("block", "add"): f"ICC access removed for {val}",
-                        ("block", "remove"): f"ICC access restored for {val}",
-                        ("toolset", "add"): f"{assistant_name()} toolset {val} switched off",
-                        ("toolset", "remove"): f"{assistant_name()} toolset {val} switched on"}[(kind, op)]
+            if b.get("etag") != access_etag():
+                raise LookupError("Access was changed by someone else meanwhile. Reload the page and repeat your change.")
+            old = read_access()
+            new = icc_access.validate(b, today, sess["n"], old["people"]["icc"])
+            if (E("ICC_ADMIN_USER") or "").lower() in new["blocked"]:
+                raise ValueError("The break-glass administrator cannot be blocked.")
+            if access_of(sess, new)["role"] != "admin":
+                raise ValueError("With this change you would no longer be an administrator. Give yourself (or one of your groups) the role Administrator first.")
+            what = icc_access.describe(old["people"]["icc"], new)
+            was = {x["id"]: x for x in old["people"]["discord"]}
+            disc = []
+            for x in b.get("discord") or []:
+                i, n = str(x.get("id") or "").strip(), clean(x.get("name"), 60)
+                if not DISCORD_ID.fullmatch(i):
+                    raise ValueError("A Discord user ID is the 17–20 digit number (Discord › Settings › Advanced › Developer mode, then right-click the user › Copy User ID).")
+                if i in {y["id"] for y in disc}:
+                    raise ValueError(f"Discord user {i} is in the list twice.")
+                disc.append(was.get(i) or {"id": i, "name": n or i, "added": today, "by": sess["n"]})
+            if was and not disc:
+                raise ValueError("At least one Discord user must keep access (an empty list would leave the agent unmanaged).")
+            tools = sorted({str(t) for t in b.get("disabledToolsets") or []})
+            if any(not TOOLSET_RX.fullmatch(t) for t in tools):
+                raise ValueError("Unknown toolset name.")
+            ids, off = {x["id"] for x in disc}, set(old["agent"]["disabledToolsets"])
+            what += [f"Discord user {x['name']} ({x['id']}) can now use {assistant_name()}" for x in disc if x["id"] not in was]
+            what += [f"Discord user {x['name']} ({i}) can no longer use {assistant_name()}" for i, x in was.items() if i not in ids]
+            what += [f"{assistant_name()} toolset {t} switched {'off' if t in tools else 'on'}" for t in sorted(set(tools) ^ off)]
+            if not what:
+                return access_view(sess)
+            raw = load_yaml("access.yaml")
+            raw = raw if isinstance(raw, dict) else {}
+            raw["people"] = {**(raw.get("people") or {}), "discord": disc, "icc": new}
+            raw["agent"] = {**(raw.get("agent") or {}), "disabledToolsets": tools}
             os.makedirs(os.path.dirname(fp("access.yaml")) or ".", exist_ok=True)
             with open(fp("access.yaml"), "w", encoding="utf-8") as fh:
                 fh.write(ACCESS_HEAD + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=200))
-            changelog_add(sess, f"Access: {what} (via the ICC Access page).")
-            if commit_push(sess, f"access: {what} (by {sess['u']} via ICC)", [rp("access.yaml"), rp("changelog.md")]):
-                log("access", op, kind, val, "by", sess["u"])
+            text = "; ".join(what)
+            changelog_add(sess, f"Access: {clean(text, 600)} (via the ICC Access page).")
+            if commit_push(sess, f"access: {clean(text, 200)} (by {sess['u']} via ICC)", [rp("access.yaml"), rp("changelog.md")]):
+                log("access", text, "by", sess["u"])
                 _acc_cache.clear()
-                return access_view()
+                return access_view(sess)
+        _acc_cache.clear()
     raise RuntimeError("Git push failed twice, try again.")
 
 
@@ -954,7 +1013,7 @@ def pki_view(sess, device=""):
     recs = [r for r in pki_records() if not device or r.get("device") == device]
     if not device:
         recs = [r for r in recs if r.get("kind") != "server"]
-    return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
+    return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": can_manage(sess),
             "ca": icc_pki.ca_view(), "certDays": icc_pki.CERT_DAYS, "reasons": list(icc_pki.REASONS),
             "certs": [{k: v for k, v in r.items() if k != "pem"} for r in recs], "dir": rp(PKI_DIR),
             "templates": cert_templates(),
@@ -976,14 +1035,14 @@ def pki_record(serial):
 def _pki_guard(sess):
     if not icc_pki.configured():
         raise ValueError("The certificate authority is not configured (ICC_PKI_URL, provisioner key and kid).")
-    if not icc_pki.can_manage(sess["u"]):
-        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can issue or revoke certificates.")
+    if not can_manage(sess):
+        raise PermissionError("Only administrators can issue or revoke certificates.")
 
 
 def _pki_commit(sess, rec, what):
     path = rp(f"{PKI_DIR}/{rec['serial']}.yaml")
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             os.makedirs(os.path.dirname(os.path.join(REPO_DIR, path)), exist_ok=True)
             with open(os.path.join(REPO_DIR, path), "w", encoding="utf-8") as fh:
@@ -1181,7 +1240,7 @@ def cert_templates_save(sess, b):
     if len({t["id"] for t in out}) != len(out):
         raise ValueError("Two templates share the same id.")
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             os.makedirs(os.path.dirname(fp("cert-templates.yaml")) or ".", exist_ok=True)
             with open(fp("cert-templates.yaml"), "w", encoding="utf-8") as fh:
@@ -1244,7 +1303,7 @@ def netgroups_view(sess):
     stored = icc_radius.nas_secrets_load()
     # the shared secret itself never leaves ICC in a view: secretSet says it is there, /papi/netgroups/secret shows it
     nas = [dict(n, secretSet=bool(stored.get(n["device"]))) for n in _net_nas()]
-    return {"canManage": icc_pki.can_manage(sess["u"]), "file": rp("netgroups.yaml"), "groups": groups,
+    return {"canManage": can_manage(sess), "file": rp("netgroups.yaml"), "groups": groups,
             "assign": assign, "devices": devs, "overrides": _net_overrides(), "nas": nas,
             "sites": sorted({d["site"] for d in devs if d["site"]})}
 
@@ -1281,7 +1340,7 @@ def netgroups_save(sess, b):
     nas_val = icc_radius.validate_nas(nas, inventory()["nodes"])
     keep = {n["device"] for n in nas_val}
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             os.makedirs(os.path.dirname(fp("netgroups.yaml")) or ".", exist_ok=True)
             with open(fp("netgroups.yaml"), "w", encoding="utf-8") as fh:
@@ -1312,7 +1371,7 @@ def endpoint_groups_save(sess, b):
     groups = groups_norm(b.get("groups"))
     gids = {g["id"] for g in groups}
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = _endpoints_raw()
             known = {e["id"] for e in raw["endpoints"]}
@@ -1436,7 +1495,7 @@ def radius_view(sess, device=""):
     devs = radius_devices()
     ng = netgroups_view(sess) if sess["u"] != RADIUS_SYSTEM["u"] else {"groups": [], "devices": []}
     profiles = [{**p, "builtin": True} for p in icc_radius.pol.BUILTIN_PROFILES.values()] + cfg["profiles"]
-    out = {"enabled": icc_radius.enabled(), "pki": icc_pki.enabled(), "canManage": icc_pki.can_manage(sess["u"]),
+    out = {"enabled": icc_radius.enabled(), "pki": icc_pki.enabled(), "canManage": can_manage(sess),
            "serverName": icc_radius.SERVER_NAME, "file": rp("radius.yaml"), "devicesFile": rp("radius-devices.yaml"),
            "types": sorted({d["type"] for d in devs.values() if d["type"]}), "sites": sorted({d["site"] for d in devs.values() if d["site"]}),
            "groups": _group_paths(ng["groups"]), "identityGroups": _group_paths(_endpoint_groups()),
@@ -1500,14 +1559,14 @@ def _radius_write(sess, name, head, data, what):
 def radius_save(sess, b):
     """b: {section: defaults|nasClients|profiles|policySets, value}, or {sections: {<section>: value, …}} to save several
     in one commit (the RADIUS policy page's one Save)"""
-    if not icc_pki.can_manage(sess["u"]):
-        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can change RADIUS policy.")
+    if not can_manage(sess):
+        raise PermissionError("Only administrators can change RADIUS policy.")
     secs = b.get("sections") if isinstance(b.get("sections"), dict) else {str(b.get("section") or ""): b.get("value")}
     if not secs or any(k not in ("defaults", "nasClients", "profiles", "policySets") for k in secs):
         raise ValueError("section")
     for attempt in (1, 2):
         new_psk = {}
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = load_yaml("radius.yaml")
             raw = raw if isinstance(raw, dict) else {}
@@ -1565,8 +1624,8 @@ def radius_save(sess, b):
 
 
 def nas_secret_reveal(sess, b):
-    if not icc_pki.can_manage(sess["u"]):
-        raise PermissionError("Only PKI administrators can read NAS shared secrets.")
+    if not can_manage(sess):
+        raise PermissionError("Only administrators can read NAS shared secrets.")
     dev = str(b.get("device") or "")
     v = icc_radius.nas_secrets_load().get(dev)
     if not v:
@@ -1576,8 +1635,8 @@ def nas_secret_reveal(sess, b):
 
 
 def radius_psk_reveal(sess, b):
-    if not icc_pki.can_manage(sess["u"]):
-        raise PermissionError("Only PKI administrators can read identity PSKs.")
+    if not can_manage(sess):
+        raise PermissionError("Only administrators can read identity PSKs.")
     pid = str(b.get("profile") or "")
     v = icc_radius.psk_load().get(pid)
     if not v:
@@ -1587,11 +1646,11 @@ def radius_psk_reveal(sess, b):
 
 
 def radius_device_save(sess, b):
-    if not icc_pki.can_manage(sess["u"]):
-        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can change RADIUS settings.")
+    if not can_manage(sess):
+        raise PermissionError("Only administrators can change RADIUS settings.")
     device = str(b.get("device") or "")
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             if device not in radius_devices():
                 raise ValueError("Pick a device from the inventory.")
@@ -1687,8 +1746,8 @@ def onboard_url(token):
 
 
 def _manage_guard(sess):
-    if not icc_pki.can_manage(sess["u"]):
-        raise PermissionError("Only PKI administrators (ICC_PKI_ADMINS) can manage endpoints.")
+    if not can_manage(sess):
+        raise PermissionError("Only administrators can manage endpoints.")
 
 
 def endpoints_view(sess):
@@ -1702,7 +1761,7 @@ def endpoints_view(sess):
         out.append({**{k: e.get(k, "") for k in ("id", "name", "owner", "platform", "site", "status", "createdAt", "createdBy", "enrolledAt", "enrolledVia", "group", "mac")},
                     "link": icc_onboard.link_state(e["id"]), "certs": len(cs), "activeCerts": len(act),
                     "notAfter": max((c.get("notAfter") or "" for c in act), default="")})
-    return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": icc_pki.can_manage(sess["u"]),
+    return {"enabled": icc_pki.enabled(), "configured": icc_pki.configured(), "canManage": can_manage(sess),
             "scep": icc_onboard.scep_enabled(), "settings": onboard_cfg(), "platforms": icc_onboard.PLATFORMS,
             "serverName": icc_radius.SERVER_NAME, "file": rp("endpoints.yaml"), "endpoints": out, "groups": groups,
             "sites": [s.get("id") for s in inventory().get("sites") or [] if s.get("id")]}
@@ -1719,7 +1778,7 @@ def endpoint_create(sess, b):
     if not mab and not icc_pki.configured():
         raise ValueError("The certificate authority is not configured, endpoints cannot get certificates yet.")
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = _endpoints_raw()
             macs = _ep_macs(raw)
@@ -1797,7 +1856,7 @@ def endpoint_update(sess, b):
     _manage_guard(sess)
     eid = str(b.get("id") or "")
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = _endpoints_raw()
             ep = next((e for e in raw["endpoints"] if e["id"] == eid), None)
@@ -1821,7 +1880,7 @@ def endpoints_save(sess, b):
     assign = b.get("assign") if isinstance(b.get("assign"), dict) else {}
     edits = b.get("edits") if isinstance(b.get("edits"), dict) else {}
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = _endpoints_raw()
             by_id = {e["id"]: e for e in raw["endpoints"]}
@@ -1895,7 +1954,7 @@ def endpoint_delete(sess, b):
     if b.get("confirm") is not True:
         raise ValueError("Confirm the removal.")
     eid = str(b.get("id") or "")
-    with git_lock:
+    with git_write:
         repo_sync(force=True)
         if eid not in {e["id"] for e in endpoints()}:
             raise LookupError("No such endpoint.")
@@ -1903,7 +1962,7 @@ def endpoint_delete(sess, b):
     for c in active:
         pki_revoke(sess, {"serial": c["serial"], "reason": "cessationOfOperation", "confirm": True})
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = _endpoints_raw()
             raw["endpoints"] = [e for e in raw["endpoints"] if e.get("id") != eid]
@@ -1925,7 +1984,7 @@ def onboard_settings_save(sess, b):
     _manage_guard(sess)
     val = icc_onboard.validate_settings(b.get("value"))
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = load_yaml("radius.yaml")
             raw = raw if isinstance(raw, dict) else {}
@@ -1941,7 +2000,7 @@ def onboard_record(eid, pem, via):
     close the link and revoke the endpoint's older certificates (superseded)."""
     info = icc_pki.cert_info(pem)
     for attempt in (1, 2):
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             raw = _endpoints_raw()
             ep = next((e for e in raw["endpoints"] if e["id"] == eid), None)
@@ -2215,7 +2274,7 @@ def save_avatar(sess, data_url):
         ext = next((e for magic, e in AVATAR_MAGIC.items() if raw.startswith(magic)), None)
         if not ext or (ext == "webp" and raw[8:12] != b"WEBP"):
             raise ValueError("not a JPEG, PNG or WebP image")
-    with git_lock:
+    with git_write:
         repo_sync(force=True)
         paths = [f"{base}.{e}" for e in ("jpg", "png", "webp")]
         for p in paths:
@@ -2253,7 +2312,7 @@ def save_prefs(sess, body):
                 raise ValueError("scope")
             v = {"k": v["k"], **({"id": v["id"]} if v.get("id") else {})}
         new[k] = v
-    with git_lock:
+    with git_write:
         repo_sync(force=True)
         cur = read_prefs(sess["u"])
         merged = {**cur, **new}
@@ -2371,7 +2430,7 @@ def validate_folders(fs):
 
 
 def save_folders(sess, fs, summary):
-    with git_lock:
+    with git_write:
         repo_sync(force=True)
         new = validate_folders(fs)
         path = user_file(sess["u"], "hermes")
@@ -2457,8 +2516,9 @@ def hermes(method, path, body=None, headers=None, timeout=30):
 
 
 def notify(text):
+    """Hermes webhook route (deliver-only) -> True when it was accepted"""
     if not (NOTIFY_URL and NOTIFY_SECRET):
-        return
+        return False
     body = json.dumps({"event_type": "icc", "message": text[:1900]}).encode()
     ts = str(int(time.time()))
     req = urllib.request.Request(NOTIFY_URL, data=body, method="POST", headers={
@@ -2466,8 +2526,10 @@ def notify(text):
         "X-Webhook-Signature-V2": hmac.new(NOTIFY_SECRET.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()})
     try:
         urllib.request.urlopen(req, timeout=15).read()
+        return True
     except Exception as ex:
         log("notify failed", ex)
+        return False
 
 
 def save_jobs():
@@ -2562,7 +2624,12 @@ def watch_inputs():
                     chat_progress(j, force=True)
 
 
-def public_job(j, full=False):
+def job_visible(sess, j):
+    """a chat belongs to the person who started it; Planner task and alarm runs are shared by everyone with AI access"""
+    return j.get("login") == sess["u"] or j.get("kind") in ("task", "alarm")
+
+
+def public_job(j, sess, full=False):
     keys = ["id", "kind", "title", "user", "status", "created", "started", "finished", "task", "alarm", "run_id"]
     if full:
         keys += ["output", "error", "prompt", "conv"]
@@ -2570,7 +2637,7 @@ def public_job(j, full=False):
     out["summary"] = (j.get("output") or j.get("error") or "")[:400] if j.get("status") in TERMINAL else ""
     inp = j.get("input") if j.get("status") == "running" else None
     out["input"] = {k: inp[k] for k in ("kind", "question", "choices")} if inp else None
-    out["chat"] = j.get("chat")
+    out["chat"] = j.get("chat") if j.get("login") == sess["u"] else None  # the chat itself opens only for its owner
     return out
 
 
@@ -2946,13 +3013,42 @@ def alarm_entry(kind, item_id):
     return "—"
 
 
+def alert_inventory():
+    with git_lock:
+        repo_sync()
+        return inventory()
+
+
+# ------------------------------------------------------------------ roles: what each request needs
+OPERATOR_POSTS = re.compile(r"/papi/(todo(/\d+)?|docs/page|ipam/adopt)")
+AI_POSTS = re.compile(r"/papi/(hermes/.+|todo/\d+/execute|alarm/fix)")
+SELF_POSTS = ("/papi/prefs", "/papi/avatar")
+
+
+def get_needs(p):
+    if p.startswith("/papi/access") or p == "/papi/alerts/settings":
+        return "admin"
+    if p.startswith("/papi/hermes/") and p not in ("/papi/hermes/health", "/papi/hermes/activity"):
+        return "ai"
+    return "viewer"
+
+
+def post_needs(p):
+    """everything that is not listed changes the infrastructure or its security: administrators only"""
+    if p in SELF_POSTS:
+        return "viewer"
+    if AI_POSTS.fullmatch(p):
+        return "ai"
+    return "operator" if OPERATOR_POSTS.fullmatch(p) else "admin"
+
+
 # ------------------------------------------------------------------ HTTP
 class H(BaseHTTPRequestHandler):
     server_version = "icc-api"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format, *args):  # noqa: A002
-        if not self.path.startswith(("/papi/health", "/papi/auth", "/papi/sd/")):
+        if not self.path.startswith(("/papi/health", "/papi/livez", "/papi/auth", "/papi/sd/")):
             log(self.headers.get("X-Forwarded-For", self.client_address[0]), format % args)
 
     def ip(self):
@@ -2990,9 +3086,16 @@ class H(BaseHTTPRequestHandler):
 
     def sess(self):
         s = unsign(cookies(self.headers.get("Cookie")).get(COOKIE))
-        if s and "u" in s and s["u"] in access_signin()["blocked"]:
-            return None
-        return s if s and "u" in s else None
+        return s if s and "u" in s and access_of(s)["role"] != "none" else None
+
+    def allow(self, s, needs):
+        """needs: viewer | operator | admin | ai -> True, or the 403 is sent"""
+        a = access_of(s)
+        if (a["ai"] if needs == "ai" else icc_access.rank(a["role"]) >= icc_access.rank(needs)):
+            return True
+        self.send(403, {"error": f"You have no access to {assistant_name()}. An administrator can grant it on the Access page." if needs == "ai"
+                        else f"This needs the role {needs.capitalize()} (you are {a['role'].capitalize()})."})
+        return False
 
     def need(self):
         s = self.sess()
@@ -3013,6 +3116,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"ok": True, "version": VERSION,
                                        "repo": {"synced": SYNC["ok"], "age_s": int(time.time() - SYNC["at"]) if SYNC["at"] else None, "interval_s": SYNC_S,
                                                 **({"error": SYNC["error"]} if SYNC["ok"] is False else {})}})
+            if p == "/papi/livez":  # /healthz: this thread answers, and the config repo is not stuck behind a dead lock
+                stuck = repo_stuck_s()
+                return self.send(200 if stuck < 180 else 503, {"ok": stuck < 180, "repoLockWaitS": round(stuck)})
             if p == "/papi/auth":  # nginx auth_request: the whole UI needs a session
                 return self.send(204 if self.sess() else 401)
             if p == "/papi/sd/probes":  # only reachable through the internal listener (nginx :8081)
@@ -3050,7 +3156,7 @@ class H(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                 return self.send(200, {"password": any(x in PROVIDERS for x in ("local", "ldap")), "local": "local" in PROVIDERS,
-                                       "ldap": LDAP_LABEL if "ldap" in PROVIDERS else None, "oidc": OIDC_LABEL if "oidc" in PROVIDERS else None,
+                                       "ldap": icc_ldap.LABEL if "ldap" in PROVIDERS else None, "oidc": OIDC_LABEL if "oidc" in PROVIDERS else None,
                                        "name": inst.get("name") or "Infra Command Center", "version": VERSION})
             if p == "/papi/oidc/login":
                 if "oidc" not in PROVIDERS:
@@ -3083,10 +3189,13 @@ class H(BaseHTTPRequestHandler):
                     av = avatar_ver(s["u"])
                 except Exception:  # noqa: BLE001 — repo not ready yet
                     av = None
-                return self.send(200, {"user": s["u"], "name": s["n"], "via": s.get("v", ""), "expires": s["e"], "avatar": av})
+                return self.send(200, {"user": s["u"], "name": s["n"], "via": s.get("v", ""), "expires": s["e"], "avatar": av,
+                                       **{k: v for k, v in access_of(s).items() if k in ("role", "ai", "why")}})
             s = self.sess()
             if not s:
                 return self.send(401, {"error": "Sign in first."})
+            if not self.allow(s, get_needs(p)):
+                return
             if p == "/papi/pki":
                 if not icc_pki.enabled():
                     return self.send(404, {"error": "The certificate authority is not enabled (ICC_PKI_URL)."})
@@ -3163,7 +3272,27 @@ class H(BaseHTTPRequestHandler):
             if p == "/papi/access":
                 with git_lock:
                     repo_sync()
-                    return self.send(200, access_view())
+                    return self.send(200, access_view(s))
+            if p.startswith("/papi/access/"):  # read-only directory view
+                if "ldap" not in PROVIDERS:
+                    return self.send(404, {"error": "LDAP / Active Directory is not enabled (ICC_AUTH_PROVIDERS)."})
+                try:
+                    if p == "/papi/access/directory":
+                        return self.send(200, icc_ldap.status(bool(qs.get("fresh"))))
+                    if p == "/papi/access/search":
+                        q = clean((qs.get("q") or [""])[0], 60)
+                        return self.send(200, {"results": access_search(q) if len(q) >= 2 else []})
+                    if p == "/papi/access/members":
+                        us, more = icc_ldap.members((qs.get("dn") or [""])[0][:500])
+                        cfg = access_rules()
+                        known = {x["login"]: x["groups"] for x in icc_access.people() if x["via"] == "ldap"}
+                        dn = (qs.get("dn") or [""])[0]
+                        return self.send(200, {"members": [dict(u, **icc_access.effective(cfg, u["login"], {*known.get(u["login"], []), dn})) for u in us], "more": more})
+                except icc_ldap.DirectoryError as ex:
+                    return self.send(502, {"error": str(ex)})
+                return self.send(404, {"error": "not found"})
+            if p == "/papi/alerts":
+                return self.send(200, icc_alerts.view())
             if p == "/papi/todo":
                 with git_lock:
                     repo_sync()
@@ -3203,11 +3332,11 @@ class H(BaseHTTPRequestHandler):
                     repo_sync()
                     changes = git_activity()
                 with jobs_lock:
-                    runs = [{"type": "run", "t": j["created"], "id": j["id"], "kind": j["kind"], "subject": j.get("title") or "", "status": j.get("status"),
+                    runs = [{"type": "run", "t": j["created"], "id": j["id"], "kind": j["kind"], "subject": (j.get("title") or "") if job_visible(s, j) else "", "status": j.get("status"),
                              "finished": j.get("finished"), "name": j.get("user") or "", "login": j.get("login") or "", "via": "portal"}
                             for j in JOBS.values()]
                 auth = [{"type": "auth", "t": a["t"], "ev": a["ev"], "name": a.get("name") or a["login"], "login": a["login"], "ip": a.get("ip", ""),
-                         "why": a.get("why", ""), "via": "portal"} for a in read_audit()]
+                         "why": a.get("why", ""), "via": "portal"} for a in read_audit()] if is_admin(s) else []
                 return self.send(200, {"changes": changes, "runs": runs, "auth": auth, "repo": git_web(), "authSince": auth[0]["t"] if auth else None})
             if p.startswith("/papi/docs/"):
                 return self.docs_get(p, qs, s)
@@ -3226,15 +3355,15 @@ class H(BaseHTTPRequestHandler):
                     return self.send(200, {"ok": False, "error": f"{type(ex).__name__}: {getattr(ex, 'reason', ex)}"})
             if p == "/papi/hermes/activity":
                 with jobs_lock:
-                    js = sorted(JOBS.values(), key=lambda x: x["created"], reverse=True)[:20]
-                    return self.send(200, {"jobs": [public_job(x) for x in js]})
+                    js = sorted((x for x in JOBS.values() if job_visible(s, x)), key=lambda x: x["created"], reverse=True)[:20] if access_of(s)["ai"] else []
+                    return self.send(200, {"jobs": [public_job(x, s) for x in js]})
             m = re.fullmatch(r"/papi/hermes/jobs/([0-9a-f]{12})(/events)?", p)
             if m:
                 j = JOBS.get(m.group(1))
-                if not j:
+                if not j or not job_visible(s, j):
                     return self.send(404, {"error": "unknown job"})
                 if not m.group(2):
-                    return self.send(200, public_job(j, full=True))
+                    return self.send(200, public_job(j, s, full=True))
                 return self.stream(j, int((qs.get("from") or ["0"])[0]))
             if p == "/papi/hermes/chats":
                 with git_lock:
@@ -3346,7 +3475,7 @@ class H(BaseHTTPRequestHandler):
         text = str(b.get("text") or "").replace("\r\n", "\n")
         if len(text) > 1_000_000:
             return self.send(400, {"error": "Page too large (1 MB max)."})
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             f = d.safe(rel)
             if not f:
@@ -3400,32 +3529,35 @@ class H(BaseHTTPRequestHandler):
                 if not any(x in PROVIDERS for x in ("local", "ldap")):
                     return self.send(404, {"error": "Password sign-in is disabled."})
                 ip = self.ip()
-                recent = [t for t in FAILS.get(ip, []) if t > time.time() - 300]
-                FAILS[ip] = recent
-                if len(recent) >= 5:
-                    return self.send(429, {"error": "Too many failed sign-ins, wait 5 minutes."})
                 b = self.body()
                 user = str(b.get("user", "")).strip().split("\\")[-1].lower()
+                if locked_out(ip, user):
+                    return self.send(429, {"error": "Too many failed sign-ins, wait 5 minutes."})
                 if not re.fullmatch(r"[a-z0-9._@-]{1,64}", user):
+                    failed_signin(ip, user)
                     return self.send(401, {"error": "Wrong username or password."})
                 pw = str(b.get("password", ""))
-                name, why, via = None, "unknown", ""
+                name, why, via, rec = None, "unknown", "", {}
                 if "local" in PROVIDERS:
                     name, why = local_login(user, pw)
                     via = "local"
                 if not name and why == "unknown" and "ldap" in PROVIDERS:
-                    user = user.split("@")[0] if LDAP_MODE == "ad" else user
-                    name, why = ldap_login(user, pw)
-                    via = "ldap"
-                if name and user in access_signin()["blocked"]:
-                    name, why = None, "blocked"
+                    user = user.split("@")[0] if icc_ldap.MODE == "ad" else user
+                    rules = access_rules()["rules"]
+                    rec, why = icc_ldap.login(user, pw, [x["name"] for x in rules if x["type"] == "group"], {x["name"] for x in rules if x["type"] == "user"})
+                    rec = rec or {}
+                    name, via = rec.get("name"), "ldap"
+                if name:
+                    icc_access.remember(user, name, via, rec.get("groups") or [], rec.get("dn", ""), rec.get("mail", ""))
+                    if access_of({"u": user, "v": via})["role"] == "none":
+                        name, why = None, "blocked" if user in access_rules()["blocked"] else "not in group"
                 if not name:
-                    FAILS[ip].append(time.time())
+                    failed_signin(ip, user)
                     log("login failed", user, ip, why)
                     reason = why if why in ("not in group", "invalid", "unknown", "blocked") else "directory unreachable"
                     audit("signin-failed", user, ip=ip, why=reason)
                     msg = "Your access to ICC was removed." if why == "blocked" else \
-                          "You are not in the group allowed to use ICC." if why == "not in group" else \
+                          "You have no access to ICC. Ask an administrator." if why == "not in group" else \
                           "Wrong username or password." if why in ("invalid", "unknown") else "The directory server is not reachable."
                     return self.send(401, {"error": msg})
                 log("login ok", user, via, ip)
@@ -3437,7 +3569,7 @@ class H(BaseHTTPRequestHandler):
                     audit("signout", so["u"], so["n"], self.ip())
                 return self.send(200, {}, {"Set-Cookie": set_cookie(COOKIE, "", 0)})
             s = self.need()
-            if not s:
+            if not s or not self.allow(s, post_needs(p)):
                 return
             if p == "/papi/docs/page":
                 return self.docs_save(s, self.body(2_100_000))
@@ -3446,9 +3578,20 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"tasks": edit_todo(s, "create", b)})
             if p == "/papi/access":
                 try:
-                    return self.send(200, edit_access(s, b))
+                    return self.send(200, save_access(s, b))
                 except ValueError as ex:
                     return self.send(400, {"error": str(ex) if len(str(ex)) > 12 else "Check the value."})
+            if p == "/papi/alerts/test":
+                res = icc_alerts.send_test(s["n"])
+                return self.send(200 if res else 400, {"results": res} if res else {"error": "No notification channel is configured (see docs/monitoring.md)."})
+            if p == "/papi/backup":
+                try:
+                    data = icc_backup.create(str(b.get("passphrase") or ""), include_repo=not REPO)
+                except ValueError as ex:
+                    return self.send(400, {"error": str(ex)})
+                log("backup downloaded by", s["u"])
+                audit("backup", s["u"], s["n"], self.ip())
+                return self.send_raw(200, data, "application/octet-stream", {"Cache-Control": "no-store"})
             me = re.fullmatch(r"/papi/endpoints/(create|update|link|delete|settings|groups|save)", p)
             if me:
                 if not icc_pki.enabled():
@@ -3466,8 +3609,8 @@ class H(BaseHTTPRequestHandler):
                 except RuntimeError as ex:
                     return self.send(502, {"error": str(ex)})
             if p == "/papi/radius/server-renew":
-                if not icc_pki.can_manage(s["u"]):
-                    return self.send(403, {"error": "Only PKI administrators can renew server certificates."})
+                if not can_manage(s):
+                    return self.send(403, {"error": "Only administrators can renew server certificates."})
                 agent = re.sub(r"[^A-Za-z0-9._-]", "", str(b.get("agent") or ""))[:63]
                 if not any((a.get("name") or a.get("agent")) == agent for a in icc_radius.agents("")):
                     return self.send(404, {"error": "No such RADIUS agent."})
@@ -3525,15 +3668,15 @@ class H(BaseHTTPRequestHandler):
                 done = [r["msg"] for r in res if r["ok"]]
                 log("ipam apply", s["u"], json.dumps(res)[:800])
                 if done:
-                    with git_lock:
-                        repo_sync()
+                    with git_write:
+                        repo_sync(force=True)
                         changelog_add(s, "Network pushed to UniFi from the Git plan: " + "; ".join(done))
                         commit_push(s, f"Network: pushed {len(done)} change(s) to UniFi (by {s['u']} via ICC)", [rp("changelog.md")])
                 return self.send(200, {"results": res})
             if p == "/papi/ipam/adopt":  # UniFi -> Git
                 nets = b.get("networks")
-                with git_lock:
-                    repo_sync()
+                with git_write:
+                    repo_sync(force=True)
                     plan = load_yaml("networks.yaml")
                     new = icc_ipam.adopt(plan, None if nets is None else [str(x) for x in nets], bool(b.get("unplanned")))
                     os.makedirs(os.path.dirname(fp("networks.yaml")), exist_ok=True)
@@ -3552,7 +3695,7 @@ class H(BaseHTTPRequestHandler):
             if m and not m.group(2):
                 return self.send(200, {"tasks": edit_todo(s, "update", dict(b, i=int(m.group(1))))})
             if m:
-                with git_lock:
+                with git_write:
                     repo_sync(force=True)
                     _, tasks, _ = read_todo()
                     ctx = repo_context(s["n"], s["u"])
@@ -3567,10 +3710,12 @@ class H(BaseHTTPRequestHandler):
                 c = run_chat(s, "tasks", t["title"], intro)
                 j = start_job("task", s, t["title"], prompt, task={"i": i, "title": t["title"], "section": t["section"]}, chat=c["id"])
                 attach_job(s, c, j)
-                return self.send(202, public_job(j))
+                return self.send(202, public_job(j, s))
             m = re.fullmatch(r"/papi/hermes/jobs/([0-9a-f]{12})/answer", p)
             if m:  # answer the agent's question (clarify) or an approval prompt
                 j = JOBS.get(m.group(1))
+                if j and not job_visible(s, j):
+                    return self.send(404, {"error": "unknown job"})
                 inp = (j or {}).get("input")
                 if not j or not inp or j.get("status") != "running":
                     return self.send(409, {"error": "Nothing is waiting for an answer (any more)."})
@@ -3593,7 +3738,7 @@ class H(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/papi/hermes/jobs/([0-9a-f]{12})/stop", p)
             if m:
                 j = JOBS.get(m.group(1))
-                if not j or not j.get("run_id"):
+                if not j or not job_visible(s, j) or not j.get("run_id"):
                     return self.send(404, {"error": "unknown or not started"})
                 hermes("POST", f"/v1/runs/{j['run_id']}/stop", {})
                 return self.send(200, {"ok": True})
@@ -3644,7 +3789,7 @@ class H(BaseHTTPRequestHandler):
                         c["messages"][-1].update(text="", error=j.get("error", ""))
                     c["updated"] = time.time()
                     save_chat(s["u"], c)
-                return self.send(202, {"job": public_job(j), "chat": c})
+                return self.send(202, {"job": public_job(j, s), "chat": c})
             if p == "/papi/hermes/folders":
                 with git_lock:
                     repo_sync()
@@ -3695,7 +3840,7 @@ class H(BaseHTTPRequestHandler):
                 with jobs_lock:
                     dup = next((x for x in JOBS.values() if x["kind"] == "alarm" and (x.get("alarm") or {}).get("key") == a["key"] and x["status"] in ("queued", "running")), None)
                 if dup:
-                    return self.send(200, public_job(dup))
+                    return self.send(200, public_job(dup, s))
                 with git_lock:
                     repo_sync()
                     entry = alarm_entry(a["kind"], a["id"])
@@ -3708,7 +3853,7 @@ class H(BaseHTTPRequestHandler):
                 c = run_chat(s, "alarms", f"Alarm: {a['title']}", intro)
                 j = start_job("alarm", s, f"Alarm: {a['title']}", prompt, alarm=a, chat=c["id"])
                 attach_job(s, c, j)
-                return self.send(202, public_job(j))
+                return self.send(202, public_job(j, s))
             return self.send(404, {"error": "not found"})
         except LookupError as ex:
             return self.send(409, {"error": str(ex)})
@@ -3722,7 +3867,7 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         try:
             s = self.need()
-            if not s:
+            if not s or not self.allow(s, "ai" if p.startswith("/papi/hermes/") else "operator"):
                 return
             mc = re.fullmatch(r"/papi/hermes/chats/([a-z0-9]{8,16})", p)
             if mc:
@@ -3778,7 +3923,7 @@ def main():
         except Exception as ex:
             log("jobs.json unreadable", ex)
     try:
-        with git_lock:
+        with git_write:
             repo_sync(force=True)
             log("config repo ready:", REPO or "(local)", BRANCH, CPATH or "/", "·", len(read_todo()[1]), "tasks,", len(inventory()["nodes"]), "nodes")
     except Exception as ex:
@@ -3793,6 +3938,11 @@ def main():
     if HERMES:
         threading.Thread(target=watch_inputs, daemon=True).start()
     threading.Thread(target=repo_watcher, daemon=True).start()
+    icc_ldap.log = icc_alerts.log = log
+    if "ldap" in PROVIDERS and icc_ldap.BIND_DN:
+        threading.Thread(target=directory_refresh, daemon=True).start()
+    if METRICS_URL and icc_alerts.ENABLED:
+        threading.Thread(target=icc_alerts.loop, args=(alert_inventory, notify if NOTIFY_URL and NOTIFY_SECRET else None, instance_name, PUBLIC_URL), daemon=True).start()
     if icc_pki.enabled():
         threading.Thread(target=icc_pki.watcher, daemon=True).start()
     if icc_onboard.scep_enabled():  # step-ca's SCEP webhooks (challenge check, issued certificate)
@@ -3810,5 +3960,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "hash-password":
         pw = sys.stdin.readline().rstrip("\n") if not sys.stdin.isatty() else getpass.getpass("Password: ")
         print(hash_password(pw))
+    elif len(sys.argv) > 1 and sys.argv[1] in ("backup", "restore"):
+        icc_backup.cli(sys.argv[1:], include_repo=not REPO)
     else:
         main()

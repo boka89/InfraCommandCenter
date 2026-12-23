@@ -76,7 +76,7 @@ The container entrypoint (`docker/entrypoint.sh`) renders `/tmp/nginx/nginx.conf
 | Settings: theme, time zone; profile picture | `settings/users/<login>.yaml`, `settings/users/<login>.{jpg,png,webp}` |
 | Hermes: chat folders and their instructions | `settings/hermes/<login>.yaml` |
 | Docs: edit or create a page | `docs/<page>.md` |
-| Access: add or remove people, groups, toolsets | `access.yaml` + a line in `changelog.md` |
+| Access: roles, AI access, blocked people, Discord users, toolsets | `access.yaml` + a line in `changelog.md` |
 | Networks: Adopt (controller → Git) | `networks.yaml` |
 | Networks: Push to UniFi | a line in `changelog.md` |
 | Policy / RADIUS tab: issue or revoke a certificate | `pki/certs/<serial>.yaml` + a line in `changelog.md` |
@@ -129,15 +129,15 @@ ICC is a client of the [Hermes Agent API server](https://github.com/NousResearch
 | Boundary | Control |
 |---|---|
 | Browser → ICC | TLS terminated by your ingress / reverse proxy. Session cookie `icc_s`: HMAC-SHA256 signed, `HttpOnly; SameSite=Lax; Secure` (unless `ICC_COOKIE_SECURE=false`), lifetime `ICC_SESSION_TTL` (default 12 h) |
-| Every page and API call | Session required (nginx `auth_request` for pages, the API for `/papi/`). A user removed on the Access page loses open sessions at once |
+| Every page and API call | Session required (nginx `auth_request` for pages, the API for `/papi/`). The role (viewer, operator, administrator) and AI access are checked on every request; every write without an explicit rule needs an administrator. A blocked user loses open sessions at once |
 | Writes | Require the header `X-ICC: 1`, which a cross-site form cannot set (CSRF) |
-| Sign-in | 5 failures per IP per 5 minutes; failed sign-ins are audited. Wrong LDAP passwords are not retried on the next server |
+| Sign-in | Lockout for 5 minutes after 5 failures per person and address, 30 per address, or 50 per person; failed sign-ins are audited. Wrong LDAP passwords are not retried on the next server |
 | Browser content | CSP `default-src 'self'; script-src 'self'` (no inline script), `frame-src` only `'self'`, the Grafana origin and `ICC_FRAME_SRC`, `frame-ancestors 'self'`; fonts and icons are vendored, no third-party origins |
 | Metrics | Read-only proxy: GET on query endpoints only, browser cookies stripped |
 | Probe targets | Only on the internal port 8081 (Service `<release>-sd`); never publish it |
 | API | Binds to 127.0.0.1 (`ICC_API_BIND`); only nginx in the same container reaches it |
 | Container | Non-root uid/gid 10001, `runAsNonRoot`, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`. Writable paths: `/data` and `/tmp` |
 | Secrets | Environment variables from Kubernetes Secrets or `.env`; never in the config repository or Helm values ([secrets.md](secrets.md)) |
-| AI operator | **Anyone who can sign in can drive the AI, and the AI has full access by default.** Limit sign-in to administrators (LDAP group, OIDC allowed groups, Access page). Role-based access is on the [roadmap](../ROADMAP.md) |
+| AI operator | **The AI has full access by default, so anyone with AI access can do everything through it.** Give it only to people you trust with that ([access.md](access.md)). Until you save rules, everyone who can sign in has it. Chats are private to their owner; alarm and Planner runs are shared |
 
 The bundled blackbox exporter is the exception to non-root: ICMP probes need a raw socket, so it runs as root with `NET_RAW` (`monitoring.blackbox.enabled=false` if your policy forbids that).

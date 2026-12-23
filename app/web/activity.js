@@ -49,7 +49,7 @@ function actItem(e) {
   if (e.type === "run") {
     const st = e.status === "completed" ? "ok" : e.status === "failed" || e.status === "interrupted" ? "bad" : e.status === "running" || e.status === "queued" ? "warn" : "idle";
     return `<li class="act-run"><div class="meta">${t} · ${who} <span class="pill">${esc(RUN_KIND[e.kind] || e.kind)}</span><span class="pill ${st}">${esc(e.status)}</span></div>
-      <div>${icon("hermes", "xs")} ${esc(e.subject || "(untitled)")}</div>
+      <div>${icon("hermes", "xs")} ${esc(e.subject || (e.kind === "chat" ? "Private chat" : "(untitled)"))}</div>
       <div class="faint" style="font-size:12.5px">${e.finished ? `took ${esc(dur(Math.max(60, e.finished - e.t)))} · ` : ""}<a href="#" data-job="${esc(e.id)}">Open log</a></div></li>`;
   }
   return `<li class="act-auth"><div class="meta">${t} · ${who}${e.ev === "signin-failed" ? ' <span class="pill warn">failed</span>' : ""}</div>

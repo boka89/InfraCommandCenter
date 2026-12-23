@@ -73,7 +73,7 @@ pki:
   enabled: true
   existingSecret: icc-pki-ca
   provisionerSecret: icc-pki-provisioner
-  admins: [admin]          # who may issue and revoke; empty = everyone who can sign in
+  admins: [admin]          # who may issue and revoke; empty = every administrator
 ```
 
 ICC gets only the root certificate and the provisioner key; the intermediate key is mounted into the step-ca pod alone. To use a step-ca you already run, set `pki.deploy: false` and `pki.url`, and add a JWK provisioner like the one in the generated `ca.json`.
