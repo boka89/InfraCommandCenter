@@ -23,7 +23,7 @@ import ldap_server as L
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB, API, SD, LDAP, FAKE = 18230, 18231, 18232, 18233, 18234
-METRICS = {"up": True}
+METRICS = {"up": True, "pve": "ok"}   # pve: ok | one (PVE01-HQ is gone) | none (no node answers)
 
 
 class Metrics(http.server.BaseHTTPRequestHandler):
@@ -42,14 +42,26 @@ class Metrics(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_POST(self):
-        METRICS["up"] = self.path == "/up"
+        if self.path.startswith("/pve-"):
+            METRICS["pve"] = self.path[5:]
+        else:
+            METRICS["up"] = self.path == "/up"
         self.reply(200, {})
 
     def do_GET(self):
         if not METRICS["up"]:
             return self.reply(502, {})
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("query", [""])[0]
-        rows = {"probe_success": [{"metric": {"probe_id": i}, "value": [time.time(), "1"]} for i in self.ids], "pve_up": [{"metric": {"id": i}, "value": [time.time(), "0" if i == "qemu/100" else "1"]} for i in self.pve], "up": [{"metric": {"job": "t"}, "value": [time.time(), "1"]}]}.get(q, [])
+        if self.path.startswith("/api/v1/query_range"):   # Proxmox charts: the last sample is 3 hours old
+            now = int(time.time())
+            return self.reply(200, {"status": "success", "data": {"result": [{"metric": {}, "values": [[now - 10800 - 137 * i, "0.25"] for i in range(20, -1, -1)]}] if "pve_cpu" in q else []}})
+        mode, gone = METRICS["pve"], "node/PVE01-HQ"
+        nodes = [i for i in self.pve if i.startswith("node/")]
+        # two nodes report the same cluster; the guest qemu/131 of the dead node keeps its last state for a while, as in Proxmox
+        pve = [] if mode == "none" else [{"metric": {"id": i, "instance": s}, "value": [time.time(), "0" if i == "qemu/100" or (mode == "one" and i == gone) else "1"]} for s in ("a", "b") for i in self.pve]
+        ask = [{"metric": {"pve_node": i}, "value": [time.time(), "0" if mode == "none" or (mode == "one" and i == gone) else "1"]} for i in nodes]
+        guest = [] if mode == "none" else [{"metric": {"id": "qemu/131", "node": "PVE01-HQ", "name": "k8s01"}, "value": [time.time(), "1"]}]
+        rows = {'up{pve_node!=""}': ask, "pve_guest_info": guest, "probe_success": [{"metric": {"probe_id": i}, "value": [time.time(), "1"]} for i in self.ids], "pve_up": pve, "up": [{"metric": {"job": "t"}, "value": [time.time(), "1"]}]}.get(q, [])
         self.reply(200, {"status": "success", "data": {"resultType": "vector", "result": rows}})
 
 

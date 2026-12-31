@@ -77,6 +77,8 @@ def main():
         check("inventory", st == 200 and len(inv["nodes"]) == 15 and len(inv["services"]) == 8 and inv["icc"]["instance"]["name"] == "ACME Ltd")
         st, d, _ = call(op, "GET", "/papi/sd/probes")
         check("probe targets", st == 200 and {x["labels"]["probe_id"] for x in d} == {"config-repo", "website", "wiki"}, d)
+        st, d, _ = call(op, "GET", "/papi/sd/proxmox")
+        check("proxmox targets: every node", st == 200 and [(x["targets"], x["labels"]["pve_node"]) for x in d] == [([f"10.10.0.1{i}"], f"node/PVE0{i}-HQ") for i in (1, 2, 3)], d)
         st, d, _ = call(op, "GET", "/papi/changelog")
         check("changelog parsed", st == 200 and len(d["entries"]) == 1 and d["entries"][0]["href"], d)
         st, d, _ = call(op, "GET", "/papi/todo")

@@ -32,6 +32,22 @@ const PAGES = ["", "alarms", "design", "config", "devices", "services", "topolog
   check("metrics down: Unknown, never All OK", /Unknown/.test(await p.textContent("#health-mini")) && !/All OK/.test(await p.textContent("body")), await p.textContent("#health-mini"));
   await fetch(`${FAKE}/up`, { method: "POST" });
 
+  // a Proxmox node that is gone, then all of them
+  const text = async (h, sel = "#app") => { await open(p, h); await p.reload(); await p.waitForSelector(sel); await p.waitForTimeout(600); return p.textContent(sel); };
+  await fetch(`${FAKE}/pve-one`, { method: "POST" });
+  let t = await text("alarms");
+  check("proxmox: one node gone = one alarm", /PVE01-HQ/.test(t) && /not answering/.test(t) && !/PVE02-HQ|PVE03-HQ|Proxmox metrics/.test(t), t);
+  t = await text("item?id=k8s01-hq");
+  check("proxmox: guest of the dead node is unknown, not up", /Proxmox node PVE01-HQ is offline/.test(t) && !/Healthy/.test(t), t);
+  t = await text("item?id=pve01-hq&t=metrics&r=6h", ".ic-stats");
+  check("chart: an old value is not called now", /no data for 3h/.test(t) && !/now/.test(t), t);
+  if (process.env.ICC_UI_SHOT) await p.screenshot({ path: process.env.ICC_UI_SHOT });
+  await fetch(`${FAKE}/pve-none`, { method: "POST" });
+  t = await text("alarms");
+  check("proxmox: nobody answers = one P2 alarm", /no Proxmox node answers/.test(t) && !/PVE0\d-HQ/.test(t) && /1P2 high/i.test(t), t);
+  await fetch(`${FAKE}/pve-ok`, { method: "POST" });
+  await open(p, "alarms"); await p.reload(); await p.waitForFunction(() => /All OK/.test(document.querySelector("#health-mini").textContent), null, { timeout: 15000 });
+
   // Access: find a group in the directory, give it AI access, save, revoke for one person
   await open(p, "access"); await p.reload();
   await p.fill("#acc-q", "team"); await p.click("[data-acc-pick]");

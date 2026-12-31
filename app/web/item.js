@@ -48,10 +48,10 @@
         q.push(["Memory", `1 - avg(node_memory_MemAvailable_bytes{node="${n.k8s}"} / node_memory_MemTotal_bytes{node="${n.k8s}"})`, "#14b8a6", "pct"]);
         q.push(["Root disk", `1 - avg(node_filesystem_avail_bytes{mountpoint="/",node="${n.k8s}"} / node_filesystem_size_bytes{mountpoint="/",node="${n.k8s}"})`, "#e879f9", "pct"]);
       } else if (n.pve) {
-        q.push(["CPU", `pve_cpu_usage_ratio{id="${n.pve}"}`, "#818cf8", "pct"]);
-        q.push(["Memory", `pve_memory_usage_bytes{id="${n.pve}"} / pve_memory_size_bytes{id="${n.pve}"}`, "#14b8a6", "pct"]);
-        if (n.pve.startsWith("node/")) q.push(["Root disk", `pve_disk_usage_bytes{id="${n.pve}"} / pve_disk_size_bytes{id="${n.pve}"}`, "#e879f9", "pct"]);
-        else q.push(["Network in", `rate(pve_network_receive_bytes{id="${n.pve}"}[5m])`, "#38bdf8", "bps"]);
+        q.push(["CPU", `max(pve_cpu_usage_ratio{id="${n.pve}"})`, "#818cf8", "pct"]);
+        q.push(["Memory", `max(pve_memory_usage_bytes{id="${n.pve}"}) / max(pve_memory_size_bytes{id="${n.pve}"})`, "#14b8a6", "pct"]);
+        if (n.pve.startsWith("node/")) q.push(["Root disk", `max(pve_disk_usage_bytes{id="${n.pve}"}) / max(pve_disk_size_bytes{id="${n.pve}"})`, "#e879f9", "pct"]);
+        else q.push(["Network in", `max(rate(pve_network_receive_bytes{id="${n.pve}"}[5m]))`, "#38bdf8", "bps"]);
       }
     }
     if (it.probe !== "none" && (node ? it.probe : true)) {
@@ -61,17 +61,20 @@
     return q;
   }
   const fmtV = (v, kind) => (v == null || isNaN(v) ? "—" : kind === "pct" ? pct(v) : kind === "ms" ? ms(v) : kind === "up" ? (v >= 0.999 ? "up" : `${Math.round(v * 100)} %`) : kind === "bps" ? `${(v * 8 / 1e6).toFixed(v * 8 / 1e6 < 10 ? 2 : 0)} Mbit/s` : String(v));
-  function chart(series, color, kind) {
+  /* the axis ends now, not at the last sample; gaps stay gaps, and an old last value is not called "now" */
+  function chart(series, color, kind, step = 60) {
     if (!series || !series.length || series[0].values.length < 2) return '<div class="faint ic-nodata">no data in this range</div>';
     const W = 640, H = 120, pts = series[0].values.map(([t, v]) => [t, parseFloat(v)]);
-    const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+    const t0 = pts[0][0], tl0 = pts[pts.length - 1][0], t1 = Math.max(tl0, Date.now() / 1000), old = t1 - tl0 > 2 * step + 300;
     const mx = kind === "pct" || kind === "up" ? 1 : Math.max(...pts.map((p) => p[1])) * 1.15 || 1;
     const xy = pts.map(([t, v]) => [((t - t0) / (t1 - t0 || 1)) * W, H - 2 - (v / mx) * (H - 8)]);
-    const d = xy.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
+    const parts = []; xy.forEach((p, i) => { if (!i || pts[i][0] - pts[i - 1][0] > 1.5 * step) parts.push([]); parts[parts.length - 1].push(p); });
+    const line = (ps) => ps.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
+    const d = parts.map(line).join(""), area = parts.map((ps) => `${line(ps)}L${ps[ps.length - 1][0].toFixed(1)},${H}L${ps[0][0].toFixed(1)},${H}Z`).join("");
     const vals = pts.map((p) => p[1]), last = vals[vals.length - 1], peak = Math.max(...vals), avg = vals.reduce((a, b) => a + b, 0) / vals.length;
     const tl = (t) => new Date(t * 1000).toLocaleString(undefined, { timeZone: S_TZ, ...(t1 - t0 > 2 * 86400 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" }) });
-    return `<div class="ic-stats"><span>now <b>${fmtV(last, kind)}</b></span><span>${kind === "up" ? "availability" : "avg"} <b>${fmtV(avg, kind === "up" ? "pct" : kind)}</b></span>${kind === "up" ? "" : `<span>peak <b>${fmtV(peak, kind)}</b></span>`}</div>
-      <svg class="ic-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="M0,${H / 2}H${W}" class="g"/><path class="a" d="${d}L${W},${H}L0,${H}Z" fill="${color}"/><path class="l" d="${d}" stroke="${color}"/></svg>
+    return `<div class="ic-stats">${old ? `<span class="ic-old">no data for ${dur(t1 - tl0)} · last <b>${fmtV(last, kind)}</b></span>` : `<span>now <b>${fmtV(last, kind)}</b></span>`}<span>${kind === "up" ? "availability" : "avg"} <b>${fmtV(avg, kind === "up" ? "pct" : kind)}</b></span>${kind === "up" ? "" : `<span>peak <b>${fmtV(peak, kind)}</b></span>`}</div>
+      <svg class="ic-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="M0,${H / 2}H${W}" class="g"/><path class="a" d="${area}" fill="${color}"/><path class="l" d="${d}" stroke="${color}"/></svg>
       <div class="ic-axis"><span>${tl(t0)}</span><span>${tl((t0 + t1) / 2)}</span><span>${tl(t1)}</span></div>`;
   }
   async function loadCharts(it, node, rng) {
@@ -81,7 +84,7 @@
     const R = RANGES.find((r) => r[0] === rng) || RANGES[1], step = Math.max(60, Math.round(R[2] / 160));
     const qs = queries(it, node);
     const res = await Promise.all(qs.map((q) => promr(q[1], R[2], step).catch(() => [])));
-    C.charts[key] = { at: Date.now(), html: qs.map((q, i) => `<div class="card ic-card"><div class="title"><h2>${esc(q[0])}</h2></div>${chart(res[i], q[2], q[3])}</div>`).join("") };
+    C.charts[key] = { at: Date.now(), html: qs.map((q, i) => `<div class="card ic-card"><div class="title"><h2>${esc(q[0])}</h2></div>${chart(res[i], q[2], q[3], step)}</div>`).join("") };
     if (current === "item") render();
   }
   async function loadDocs(it) {

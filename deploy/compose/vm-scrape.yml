@@ -15,3 +15,15 @@ scrape_configs:
       - {source_labels: [module], target_label: __param_module}
       - {source_labels: [__param_target], target_label: instance}
       - {target_label: __address__, replacement: "blackbox:9115"}
+  # Proxmox: uncomment after `docker compose --profile proxmox up -d` (needs ./pve.yml, see docs/monitoring.md).
+  # Every node with `pve: node/<NAME>` and an ip in inventory.yaml is asked, so one that is down does not hide the others.
+  # - job_name: proxmox
+  #   metrics_path: /pve
+  #   params: {cluster: ["1"], node: ["0"]}
+  #   scrape_timeout: 20s
+  #   http_sd_configs:
+  #     - url: http://icc:8081/sd/proxmox.json
+  #   relabel_configs:
+  #     - {source_labels: [__address__], target_label: __param_target}
+  #     - {source_labels: [__param_target], target_label: instance}
+  #     - {target_label: __address__, replacement: "pve-exporter:9221"}

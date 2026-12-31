@@ -53,6 +53,19 @@ data:
           - {source_labels: [__param_target], target_label: instance}
           - {target_label: __address__, replacement: "{{ $full }}-blackbox:9115"}
       {{- end }}
+      {{- if $mon.proxmox.enabled }}
+      # Every Proxmox node of inventory.yaml is asked for itself (pve: node/<NAME> with an ip).
+      - job_name: proxmox
+        metrics_path: /pve
+        params: {cluster: ["1"], node: ["0"]}
+        scrape_timeout: 20s
+        http_sd_configs:
+          - url: http://{{ $full }}-sd:8081/sd/proxmox.json
+        relabel_configs:
+          - {source_labels: [__address__], target_label: __param_target}
+          - {source_labels: [__param_target], target_label: instance}
+          - {target_label: __address__, replacement: "{{ $full }}-pve-exporter:9221"}
+      {{- end }}
       {{- with $mon.victoriametrics.extraScrapeConfigs }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
@@ -224,4 +237,46 @@ metadata:
 spec:
   selector: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: blackbox}
   ports: [{name: http, port: 9115, targetPort: http}]
+{{- end }}
+{{- if $mon.proxmox.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-pve-exporter
+  labels: {{- include "icc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pve-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: pve-exporter}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: pve-exporter}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: pve-exporter
+          image: {{ $mon.proxmox.image }}
+          args: ["--config.file=/etc/prometheus/pve.yml", "--web.listen-address=0.0.0.0:9221"]   # the default [::] fails without IPv6
+          ports: [{name: http, containerPort: 9221}]
+          securityContext: {runAsNonRoot: true, runAsUser: 65534, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          readinessProbe: {httpGet: {path: /, port: http}, timeoutSeconds: 5}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 192Mi}
+          volumeMounts: [{name: config, mountPath: /etc/prometheus, readOnly: true}]
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ required "monitoring.proxmox.existingSecret: Secret with key pve.yml" $mon.proxmox.existingSecret }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-pve-exporter
+  labels: {{- include "icc.labels" . | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: pve-exporter}
+  ports: [{name: http, port: 9221, targetPort: http}]
 {{- end }}

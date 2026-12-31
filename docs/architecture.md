@@ -7,7 +7,7 @@ ICC is one container image (`ghcr.io/boka89/infracommandcenter`) with two proces
 | Component | Where | Port | Role | Required |
 |---|---|---|---|---|
 | nginx (web) | ICC container | 8080 | Serves the SPA (`/app/web`, vanilla JS, no build step), gates every page with `auth_request`, proxies `/papi/` to the API and `/api/vm/` to the metrics backend | yes |
-| nginx (internal) | ICC container | 8081 | Serves `/sd/probes.json` (blackbox probe targets, Prometheus `http_sd` format), `/sd/radius/*` (RADIUS agents, bearer token) and `/healthz`. Not for external exposure | yes |
+| nginx (internal) | ICC container | 8081 | Serves `/sd/probes.json` and `/sd/proxmox.json` (blackbox and Proxmox targets, Prometheus `http_sd` format), `/sd/radius/*` (RADIUS agents, bearer token) and `/healthz`. Not for external exposure | yes |
 | ICC API (`app/api/icc_api.py`) | ICC container | 127.0.0.1:8090 | Python standard library HTTP server + PyYAML, ldap3, python-markdown. Sign-in, sessions, Git clone and commits, inventory/probe generation, Planner, changelog, settings, docs, IPAM, Access, Hermes runs | yes |
 | Config repository | Your Git server (GitHub, GitLab, Gitea, ...) or a local repo on the data volume | SSH / HTTPS | The "database": all configuration and user settings | yes |
 | VictoriaMetrics | Bundled (`<release>-vm` StatefulSet / compose `victoriametrics`) or BYO Prometheus-compatible API | 8428 | Stores metrics and scrapes the blackbox exporter and your exporters | optional (no metrics without it) |

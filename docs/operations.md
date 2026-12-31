@@ -12,6 +12,7 @@ Day-2 tasks for a running ICC: health checks, logs, backup and restore, resource
 | `GET /papi/auth/methods` | 8080 | none | enabled sign-in methods, instance name, version | API up and config repository readable (CI waits for this one) |
 | `GET /papi/hermes/health` | 8080 | session | `{"ok": true}` or `{"ok": false, "error": "..."}` | ICC can reach the Hermes Agent API server |
 | `GET /sd/probes.json` | 8081 | none (internal port) | Prometheus `http_sd` target list | probe targets generated from the inventory |
+| `GET /sd/proxmox.json` | 8081 | none (internal port) | Prometheus `http_sd` target list | Proxmox nodes for the pve-exporter, from the inventory |
 
 Bundled components: VictoriaMetrics `/health` (8428), blackbox exporter `/-/healthy` (9115), Grafana `/api/health` (3000), Vaultwarden `/alive`. The chart uses these as readiness probes.
 

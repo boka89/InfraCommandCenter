@@ -28,12 +28,54 @@ Set `ICC_METRICS_URL` (Helm: `monitoring.url`, which also disables the bundled V
 
 Your blackbox exporter needs modules named `http`, `tcp` and `icmp` (see `deploy/compose/blackbox.yml`).
 
+## Proxmox
+
+ICC reads Proxmox through [prometheus-pve-exporter](https://github.com/prometheus-pve/prometheus-pve-exporter). Any node can
+describe the whole cluster, so **ask every node**: when one is down, the others still answer. ICC lists them as scrape targets in
+`http://<icc>:8081/sd/proxmox.json`: every inventory node with `pve: node/<NAME>` and an `ip` (not `expect: stopped`), with the label `pve_node`.
+
+1. Create a user and an API token with the role `PVEAuditor` on `/`, and write `pve.yml`:
+
+   ```yaml
+   default:
+     user: icc@pve
+     token_name: icc
+     token_value: "..."
+     verify_ssl: false     # true when the nodes have trusted certificates for the address in the inventory
+   ```
+2. **Helm**: `kubectl -n icc create secret generic icc-pve --from-file=pve.yml`, then set `monitoring.proxmox.enabled: true` and
+   `monitoring.proxmox.existingSecret: icc-pve`. **Compose**: put `pve.yml` next to `docker-compose.yml`, run
+   `docker compose --profile proxmox up -d` and uncomment the `proxmox` job in `vm-scrape.yml`.
+
+With your own Prometheus or exporter, use this job (it replaces an older one that asks a single node):
+
+```yaml
+- job_name: proxmox
+  metrics_path: /pve
+  params: {cluster: ["1"], node: ["0"]}
+  scrape_timeout: 20s
+  http_sd_configs: [{url: "http://icc-sd.icc.svc:8081/sd/proxmox.json"}]
+  relabel_configs:
+    - {source_labels: [__address__], target_label: __param_target}
+    - {source_labels: [__param_target], target_label: instance}
+    - {target_label: __address__, replacement: "pve-exporter:9221"}
+```
+
+Each guest now has one series per node that was asked. ICC merges them; in your own dashboards use `max by (id) (...)`.
+
+| What happens | What ICC shows |
+|---|---|
+| A node does not answer | The node is down (P2), its live values are gone. The others keep reporting |
+| Its guests | "State unknown" as long as Proxmox repeats their last state, then down until they run somewhere again |
+| No node answers | One P2 alarm "Proxmox metrics": all nodes are down, or the exporter or its login is broken. Open alarms stay open |
+| A node lost the quorum | Its view of the others is ignored while another node has the quorum |
+
 ## What ICC reads
 
 | Feature | Metrics | Exporter |
 |---|---|---|
 | Probes, latency, TLS expiry | `probe_success`, `probe_duration_seconds`, `probe_ssl_earliest_cert_expiry`, `probe_http_status_code` | blackbox exporter |
-| Proxmox nodes and guests, drift ("guest not in inventory") | `pve_up`, `pve_cpu_usage_ratio`, `pve_memory_*`, `pve_disk_*`, `pve_guest_info` | prometheus-pve-exporter |
+| Proxmox nodes and guests, drift ("guest not in inventory") | `pve_up`, `up` (label `pve_node`), `pve_cpu_usage_ratio`, `pve_memory_*`, `pve_disk_*`, `pve_guest_info` | prometheus-pve-exporter |
 | Kubernetes nodes | `kube_node_status_condition`, `node_cpu_seconds_total`, `node_memory_*`, `node_filesystem_*` (label `node`) | kube-state-metrics, node-exporter |
 | Pods | `kube_pod_status_phase`, `kube_pod_container_status_restarts_total` | kube-state-metrics |
 | GitOps | `argocd_app_info` | Argo CD metrics |
@@ -46,6 +88,8 @@ Link inventory nodes to series with `pve:`, `k8s:` and `win:`. Series with a `si
 
 If the metrics backend does not answer for 5 minutes, or is not configured, ICC shows *Unknown* or *Not monitored*
 instead of *All OK*.
+
+When only one source stops (Proxmox, probes, Kubernetes, Argo CD), the open alarms that depend on it stay open. Charts say how old the last value is.
 
 ## Alarms without a browser
 

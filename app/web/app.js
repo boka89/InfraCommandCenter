@@ -209,6 +209,7 @@ const QUERIES = {
   probeTls: "probe_ssl_earliest_cert_expiry - time()",
   probeCode: "probe_http_status_code",
   pveUp: "pve_up",
+  pveAsk: 'up{pve_node!=""}',
   pveCpu: "pve_cpu_usage_ratio",
   pveMem: "pve_memory_usage_bytes",
   pveMemMax: "pve_memory_size_bytes",
@@ -251,9 +252,32 @@ async function loadMetrics() {
     else { m.failedKeys.push(k); m[k] = prev[k] && now - (prev.at || {})[k] < 300000 ? prev[k] : []; }
   });
   m.failed = m.failedKeys.length;
+  pveMerge(m);
   m.lh = lhVolumes(m.lh);
   m.lhSize = lhDedupe(m.lhSize); m.lhUsed = lhDedupe(m.lhUsed);
   S.m = m; S.updated = new Date();
+}
+/* Every Proxmox node is asked, and each one reports the whole cluster -> one row per id. A node that lost the quorum
+   calls all others offline: it is ignored while another one still has the quorum (same rules as icc_alerts.py). */
+function pveMerge(m) {
+  const cl = (m.pveUp || []).filter((r) => String(r.metric.id).startsWith("cluster/"));
+  const quorate = new Set(cl.filter((r) => r.v === 1).map((r) => r.metric.id));
+  const cutOff = new Set(cl.filter((r) => r.v === 0 && quorate.has(r.metric.id)).map((r) => r.metric.instance));
+  for (const k of Object.keys(QUERIES).filter((x) => x.startsWith("pve"))) {
+    const by = new Map(), id = (r) => (k === "pveAsk" ? r.metric.pve_node : r.metric.id);
+    for (const r of m[k] || []) {
+      if (k !== "pveAsk" && cutOff.has(r.metric.instance)) continue;
+      const c = by.get(id(r));
+      if (!c || (k === "pveUp" && r.v < c.v) || (k === "pveAsk" && r.v > c.v)) by.set(id(r), r);
+    }
+    m[k] = [...by.values()];
+  }
+}
+/* the Proxmox node a guest runs on, when the cluster says that node is offline: Proxmox keeps the guest's last state for a while */
+function deadHost(n) {
+  if (!n.pve || n.pve.startsWith("node/")) return "";
+  const g = (S.m.pveGuest || []).find((r) => r.metric.id === n.pve);
+  return g && byId("pveUp", `node/${g.metric.node}`) === 0 ? g.metric.node : "";
 }
 /* Longhorn >= 1.10 exports robustness as one series per state (state="healthy" 1, the others 0); older versions one
    numeric series (0 unknown, 1 healthy, 2 degraded, 3 faulted). Several managers may report the same volume.
@@ -324,8 +348,10 @@ function nodeStatus(n) {
   const why = []; let s = "unknown";
   const set = (v) => { const rank = { unknown: 0, stopped: 1, up: 2, warn: 3, down: 4 }; if (rank[v] > rank[s]) s = v; };
   if (n.pve) {
-    const u = byId("pveUp", n.pve);
-    if (u === null) { if ((S.m.pveUp || []).length) { why.push("not seen in Proxmox"); set("warn"); } } // no pve data at all = one monitoring notice, not an alarm per node
+    const u = byId("pveUp", n.pve), host = u === 1 ? deadHost(n) : "";
+    if ((S.m.pveUp || []).length && n.expect !== "stopped" && mv("pveAsk", (m) => m.pve_node === n.pve) === 0) { set("down"); why.push(`Proxmox: not answering${u === 1 ? ", but the other nodes still see it" : ""}`); }
+    else if (host) why.push(`state unknown: its Proxmox node ${host} is offline`);
+    else if (u === null) { if ((S.m.pveUp || []).length) { why.push("not seen in Proxmox"); set("warn"); } } // no pve data at all = one monitoring notice, not an alarm per node
     else if (u === 1) { set("up"); if (n.expect === "stopped") { why.push("running (expected stopped)"); } }
     else if (n.expect === "stopped") set("stopped");
     else { set("down"); why.push("Proxmox: not running"); }
@@ -364,7 +390,7 @@ const byHost = (key, h) => mv(key, (m) => m.hostname === h);
 function nodeLive(n) {
   if (n.win) { const w = { cpu: byHost("winCpu", n.win), mem: byHost("winMem", n.win), disk: byHost("winDisk", n.win), uptime: byHost("winUptime", n.win) }; if (w.cpu != null) { if (n.pve) { w.memB = byId("pveMem", n.pve); w.memMax = byId("pveMemMax", n.pve); } return w; } }
   if (n.k8s) { const k = { cpu: byNode("nodeCpu", n.k8s), mem: byNode("nodeMem", n.k8s), disk: byNode("nodeDisk", n.k8s), uptime: byNode("nodeUptime", n.k8s) }; if (k.cpu != null) return k; }
-  if (n.pve) {
+  if (n.pve && !deadHost(n)) {
     const cpu = byId("pveCpu", n.pve), mem = byId("pveMem", n.pve), mmax = byId("pveMemMax", n.pve);
     const disk = byId("pveDisk", n.pve), dmax = byId("pveDiskMax", n.pve);
     return { cpu, mem: mem != null && mmax ? mem / mmax : null, memB: mem, memMax: mmax,
@@ -386,8 +412,10 @@ function alerts() {
   for (const v of S.m.lh || []) if (v.v >= 2) out.push({ s: v.v === 3 ? "down" : "warn", rank: v.v === 3 ? 2 : 1, name: `Longhorn ${v.metric.pvc || v.metric.volume}`, site: v.metric.site || k8sSite(), why: v.v === 3 ? "faulted" : "degraded (redundancy lost)" });
   for (const p of S.m.podsBad || []) out.push({ s: "warn", rank: 1, name: `Pod ${p.metric.namespace}/${p.metric.pod}`, site: p.metric.site || k8sSite(), why: "not running" });
   if (!(S.m.pveUp || []).length && S.inv.nodes.some((n) => n.pve)) {
-    const failed = (S.m.failedKeys || []).includes("pveUp");
-    out.push({ s: "warn", rank: failed ? 0 : 1, name: "Proxmox metrics", site: S.site === "all" ? "" : S.site, why: failed ? "metrics query failed (VictoriaMetrics not answering); Proxmox node states unknown" : "no data from the Proxmox exporter (pve_up); Proxmox node states unknown" });
+    const failed = (S.m.failedKeys || []).includes("pveUp"), asked = S.m.pveAsk || [];
+    // a source that used to work or is set up went quiet = P2, as on the server; never set up = P3
+    const rank = failed ? 0 : asked.length || ((S.sa || {}).open || {})["other:Proxmox metrics"] ? 2 : 1;
+    out.push({ s: "warn", rank, name: "Proxmox metrics", site: S.site === "all" ? "" : S.site, why: failed ? "metrics query failed (VictoriaMetrics not answering); Proxmox node states unknown" : asked.length && asked.every((r) => r.v === 0) ? "no Proxmox node answers: all are down, or the exporter or its login is broken" : "no data from the Proxmox exporter (pve_up); Proxmox node states unknown" });
   }
   for (const g of drift().unknown) out.push({ s: "warn", rank: 1, name: g.name, site: g.site, why: `Proxmox ${g.id} not in inventory` });
   // a whole group down (all Proxmox nodes, all Kubernetes nodes, every node of one type at a site) is a P1 outage
@@ -432,7 +460,7 @@ PAGES.overview = () => {
   const nc = counts(inv.nodes, nodeStatus), sc = counts(inv.services, svcStatus);
   const pveNodes = inv.nodes.filter((n) => n.pve && n.pve.startsWith("node/"));
   const cpu = pveNodes.map((n) => byId("pveCpu", n.pve)).filter((v) => v != null);
-  const memU = pveNodes.reduce((a, n) => a + (byId("pveMem", n.pve) || 0), 0), memM = pveNodes.reduce((a, n) => a + (byId("pveMemMax", n.pve) || 0), 0);
+  const memU = pveNodes.reduce((a, n) => a + (byId("pveMem", n.pve) || 0), 0), memM = pveNodes.reduce((a, n) => a + (byId("pveMem", n.pve) != null && byId("pveMemMax", n.pve) || 0), 0);
   const apps = (S.m.argo || []).map((a) => argo(a.metric.name));
   const pods = Object.fromEntries((S.m.pods || []).map((p) => [p.metric.phase, p.v]));
   const siteCard = (s) => {

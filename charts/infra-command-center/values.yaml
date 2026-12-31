@@ -147,6 +147,12 @@ monitoring:
     image: quay.io/prometheus/blackbox-exporter:v0.29.1
     dnsServers: []        # resolve internal names via your DNS servers
     dnsSearches: []
+  # Proxmox metrics (prometheus-pve-exporter). Every node with `pve: node/<NAME>` and an ip in inventory.yaml is asked,
+  # so a node that is down does not hide the others. Needs the bundled VictoriaMetrics; for your own see docs/monitoring.md.
+  proxmox:
+    enabled: false
+    image: prompve/prometheus-pve-exporter:3.12.0
+    existingSecret: ""    # Secret with key `pve.yml` (read-only API token of the cluster)
 
 # ---------------------------------------------------------------- alarms without a browser
 # ICC checks the alarms every minute and reports new and ended ones. With ai.notify set they go through Hermes too.

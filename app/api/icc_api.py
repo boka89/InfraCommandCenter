@@ -33,7 +33,7 @@ import icc_tls
 
 icc_tls.install()
 
-VERSION = os.environ.get("ICC_VERSION", "0.7.2-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.7.3-beta")
 E = os.environ.get
 
 
@@ -602,6 +602,13 @@ def probes():
             if mod:
                 out.append({"targets": [tgt], "labels": {"module": mod, "probe_id": x.get("id", ""), "probe_kind": kind, "site": x.get("site") or ""}})
     return out
+
+
+def proxmox_targets():
+    """Every Proxmox node of the inventory (pve: node/<NAME> with an ip) as its own pve-exporter target (Prometheus http_sd
+    format). Each one is asked separately, so a node that is gone never hides the others."""
+    return [{"targets": [str(n["ip"])], "labels": {"pve_node": n["pve"], "site": n.get("site") or ""}}
+            for n in inventory()["nodes"] if str(n.get("pve") or "").startswith("node/") and n.get("ip") and n.get("expect") != "stopped"]
 
 
 # ------------------------------------------------------------------ changelog.md
@@ -3165,10 +3172,10 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200 if stuck < 180 else 503, {"ok": stuck < 180, "repoLockWaitS": round(stuck)})
             if p == "/papi/auth":  # nginx auth_request: the whole UI needs a session
                 return self.send(204 if self.sess() else 401)
-            if p == "/papi/sd/probes":  # only reachable through the internal listener (nginx :8081)
+            if p in ("/papi/sd/probes", "/papi/sd/proxmox"):  # only reachable through the internal listener (nginx :8081)
                 with git_lock:
                     repo_sync()
-                    return self.send(200, probes())
+                    return self.send(200, probes() if p == "/papi/sd/probes" else proxmox_targets())
             if p == "/papi/sd/radius/bundle":  # internal listener only: the RADIUS agents' policy bundle
                 if not icc_radius.check_token(self.headers.get("Authorization")):
                     return self.send(401 if icc_radius.enabled() else 503, {"error": "RADIUS agent token missing or wrong (ICC_RADIUS_AGENT_TOKEN)."})

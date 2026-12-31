@@ -2,13 +2,14 @@
 #   cp .env.example .env   # set ICC_ADMIN_PASSWORD at least
 #   docker compose up -d   # then open http://<host>:8080/
 # Optional extras:  docker compose --profile vaultwarden up -d
+#                   docker compose --profile proxmox up -d   (Proxmox metrics, see docs/monitoring.md)
 #                   docker compose --profile pki up -d   (certificate authority for RADIUS, see docs/radius-pki.md)
 #                   docker compose --profile pki --profile radius up -d   (+ one FreeRADIUS server for EAP-TLS)
 name: icc
 
 services:
   icc:
-    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.2-beta}
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.3-beta}
     restart: unless-stopped
     ports: ["${ICC_HTTP_PORT:-8080}:8080"]       # web UI. Port 8081 (probe targets) stays internal.
     env_file: .env
@@ -45,6 +46,15 @@ services:
     user: "0"
     volumes:
       - ./blackbox.yml:/etc/blackbox/blackbox.yml:ro
+
+  pve-exporter:
+    # Proxmox metrics. Create ./pve.yml with a read-only API token, then uncomment the proxmox job in vm-scrape.yml.
+    profiles: [proxmox]
+    image: prompve/prometheus-pve-exporter:3.12.0
+    command: ["--config.file=/etc/prometheus/pve.yml", "--web.listen-address=0.0.0.0:9221"]   # the default [::] fails without IPv6
+    restart: unless-stopped
+    volumes:
+      - ./pve.yml:/etc/prometheus/pve.yml:ro
 
   vaultwarden:
     profiles: [vaultwarden]
@@ -92,7 +102,7 @@ services:
     # NAS secrets: one file per secret name in ./radius-nas/ (the names you use on Policy > NAS clients).
     # For a second server, run the same two services on another host with ICC_RADIUS_ICC_URL pointing here.
     profiles: [radius]
-    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.2-beta}
+    image: ghcr.io/boka89/infracommandcenter:${ICC_TAG:-0.7.3-beta}
     restart: unless-stopped
     entrypoint: [python3, /app/api/icc_radius_agent.py]
     user: "10001:101"         # writes files group 101 (freerad) can read

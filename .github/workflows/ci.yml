@@ -90,6 +90,7 @@ jobs:
           helm template t charts/infra-command-center --set ingress.enabled=true --set alerts.webhook.existingSecret=w \
             --set "alerts.email.to={ops@example.com}" --set alerts.email.host=smtp.example.com --set alerts.email.existingSecret=m > /tmp/alerts.yaml
           grep -q 'ICC_ALERT_WEBHOOK_URL' /tmp/alerts.yaml && grep -q 'ICC_SMTP_PASSWORD' /tmp/alerts.yaml && grep -q 'ICC_TRUSTED_PROXIES' /tmp/alerts.yaml
+          helm template t charts/infra-command-center --set monitoring.proxmox.enabled=true --set monitoring.proxmox.existingSecret=p | grep -q '/sd/proxmox.json'
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b | grep -q 'name: t-icc-ca'
           helm template t charts/infra-command-center --set pki.enabled=true --set pki.existingSecret=a --set pki.provisionerSecret=b \
             --set radius.enabled=true --set radius.nasSecret=n --set publicUrl=https://icc.example.com | grep -q 'name: t-icc-radius-1'
