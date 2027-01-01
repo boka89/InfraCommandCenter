@@ -5,6 +5,7 @@ dist/
 *.tgz
 .DS_Store
 deploy/compose/pki/
+deploy/compose/pve.yml
 deploy/compose/radius-nas/
 icc-pki/
 node_modules/

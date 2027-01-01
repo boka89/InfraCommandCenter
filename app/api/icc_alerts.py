@@ -4,6 +4,7 @@ new alarms and their end, through the Hermes webhook, a chat webhook and/or e-ma
 
 An alarm counts after two checks in a row (no message for a one-minute blip) and is over after two clean checks.
 When the metrics backend does not answer, nothing is opened or closed; after five minutes that is reported itself.
+When only one source goes quiet (Proxmox, probes, Kubernetes, ...), the open alarms that depend on it stay open: no data is not "OK again".
 """
 import json
 import os
@@ -46,12 +47,14 @@ PNAME = {3: "P1", 2: "P2", 1: "P3", 0: "—"}
 log = print
 
 QUERIES = {
-    "probe": "probe_success", "tls": "probe_ssl_earliest_cert_expiry - time()", "pve": "pve_up",
+    "probe": "probe_success", "tls": "probe_ssl_earliest_cert_expiry - time()", "pve": "pve_up", "pveAsk": 'up{pve_node!=""}',
     "k8s": 'kube_node_status_condition{condition="Ready",status="true"}', "win": 'up{job="windows-exporter"}',
     "argo": "argocd_app_info", "lh": "longhorn_volume_robustness",
 }
+NO_NODE = "no Proxmox node answers: all are down, or the exporter or its login is broken"
+NO_PVE = "no data from the Proxmox exporter (pve_up); Proxmox node states unknown"
 _lock = threading.Lock()
-_state = {"open": {}, "outbox": [], "checkedAt": 0, "okAt": 0, "error": "", "blind": False}
+_state = {"open": {}, "outbox": [], "checkedAt": 0, "okAt": 0, "error": "", "blind": False, "pveSeen": False}
 _ctx = {"hermes": None, "name": lambda: "ICC", "url": ""}
 
 
@@ -67,8 +70,38 @@ def _rank(p):
     return {"p1": 3, "p2": 2, "p3": 1, "none": 0}.get(str(p or "").lower())
 
 
-def evaluate(inv, m):
-    """-> {key: {name, site, why, level}}"""
+def pve_view(m):
+    """Several nodes may report the same cluster. -> ({id: 1 | 0}, {node id: did it answer when asked itself})
+    A node that lost the quorum calls all others offline: it is ignored while another one still has the quorum."""
+    quorate = {lb.get("id") for lb, v in m["pve"] if str(lb.get("id")).startswith("cluster/") and v == 1}
+    cut_off = {lb.get("instance") for lb, v in m["pve"] if v == 0 and lb.get("id") in quorate}
+    up, asked = {}, {}
+    for lb, v in m["pve"]:
+        if lb.get("instance") not in cut_off:
+            up[lb.get("id")] = min(v, up.get(lb.get("id"), 1))
+    for lb, v in m["pveAsk"]:
+        asked[lb.get("pve_node")] = max(v, asked.get(lb.get("pve_node"), 0))
+    return up, asked
+
+
+def no_data(inv, m):
+    """-> keys whose state cannot be known in this check, because a source they depend on has no data at all"""
+    out = set()
+    for n in inv["nodes"]:
+        if (n.get("pve") and not m["pve"]) or (n.get("k8s") and not m["k8s"]) or (n.get("win") and not m["win"]) or (n.get("probe") not in (None, "none") and not m["probe"]):
+            out |= {f"node:{n.get('id')}", f"other:Proxmox cluster:{n.get('site')}", f"other:Kubernetes cluster:{n.get('site')}"}
+    for x in inv["services"]:
+        if (x.get("argocd") and not m["argo"]) or (x.get("probe") != "none" and (x.get("probe") or x.get("url")) and not m["probe"]):
+            out.add(f"svc:{x.get('id')}")
+    if not m["pve"] and any(n.get("pve") for n in inv["nodes"]):
+        out.add("other:Proxmox metrics")
+    return out
+
+
+def evaluate(inv, m, pve_seen=False):
+    """-> {key: {name, site, why, level}}. pve_seen: there was Proxmox data before, so having none is an alarm"""
+    pve, asked = pve_view(m)
+
     def val(q, label, want):
         return next((v for lb, v in m[q] if lb.get(label) == want), None)
     sites = {s.get("id"): s.get("name") for s in inv.get("sites") or []}
@@ -78,8 +111,11 @@ def evaluate(inv, m):
         out[key] = {"name": name, "site": sites.get(site) or site or "", "why": why, "level": level}
     for n in inv["nodes"]:
         why, off = [], n.get("expect") == "stopped"
-        if n.get("pve") and val("pve", "id", n["pve"]) == 0 and not off:
-            why.append("Proxmox: not running")
+        if n.get("pve") and not off:
+            if pve and asked.get(n["pve"]) == 0:   # no data from any node = one alarm below, not one per node
+                why.append("Proxmox: not answering" + (", but the other nodes still see it" if pve.get(n["pve"]) == 1 else ""))
+            elif pve.get(n["pve"]) == 0:
+                why.append("Proxmox: not running")
         if n.get("k8s") and val("k8s", "node", n["k8s"]) == 0:
             why.append("K8s node NotReady")
         if val("probe", "probe_id", n.get("id")) == 0 and not off:
@@ -95,6 +131,8 @@ def evaluate(inv, m):
     for (site, g), ns in groups.items():
         if len(ns) > 1 and all(down for _, down in ns):
             add(f"other:{g}:{site}", g, site, f"all {len(ns)} nodes down", 3)
+    if not pve and (asked or pve_seen) and any(n.get("pve") for n in inv["nodes"]):
+        add("other:Proxmox metrics", "Proxmox metrics", "", NO_NODE if asked and not any(asked.values()) else NO_PVE, 2)
     for x in inv["services"]:
         o, key, name = _rank(x.get("priority")), f"svc:{x.get('id')}", x.get("name") or x.get("id")
         why, level = [], 0
@@ -174,8 +212,9 @@ def _dur(s):
     return f"{int(s // 86400)} d {int(s % 86400 // 3600)} h" if s >= 86400 else f"{int(s // 3600)} h {int(s % 3600 // 60)} min" if s >= 3600 else f"{max(1, int(s // 60))} min"
 
 
-def step(now, found, state):
-    """found: {key: alarm} of this check, or None when the metrics did not answer. Changes state, -> (new alarms, ended alarms)"""
+def step(now, found, state, unknown=()):
+    """found: {key: alarm} of this check, or None when the metrics did not answer. unknown: keys without data, their open
+    alarms stay as they are. Changes state, -> (new alarms, ended alarms)"""
     new, ended = [], []
     if found is None:
         return new, ended
@@ -187,6 +226,9 @@ def step(now, found, state):
             new.append(dict(o, key=k))
     for k in [k for k in state["open"] if k not in found]:
         o = state["open"][k]
+        if k in unknown and o["hits"] >= CONFIRM:
+            o["misses"] = 0
+            continue
         o["misses"] = o.get("misses", 0) + 1
         if o["hits"] < CONFIRM or o["misses"] >= CONFIRM:
             del state["open"][k]
@@ -234,9 +276,11 @@ def _save():
 
 
 def check(inventory):
-    now = time.time()
+    now, unknown = time.time(), set()
     try:
-        found, err = evaluate(inventory(), {k: query(q) for k, q in QUERIES.items()}), ""
+        inv, m = inventory(), {k: query(q) for k, q in QUERIES.items()}
+        _state["pveSeen"] = bool(m["pve"]) or _state["pveSeen"]
+        found, unknown, err = evaluate(inv, m, _state["pveSeen"]), no_data(inv, m), ""
     except Exception as ex:  # noqa: BLE001
         found, err = None, f"{type(ex).__name__}: {getattr(ex, 'reason', ex)}"[:200]
     with _lock:
@@ -252,7 +296,7 @@ def check(inventory):
             if _state["blind"]:
                 _queue(f"🟢 **Metrics are back** after {_dur(now - _state['okAt'])}.", f"[{_ctx['name']()}] Metrics are back")
             _state.update(okAt=now, blind=False)
-            new, ended = step(now, found, _state)
+            new, ended = step(now, found, _state, unknown)
             if new or ended:
                 _queue(message(now, new, ended), subject(new, ended))
                 log("alerts:", len(new), "new,", len(ended), "ended")

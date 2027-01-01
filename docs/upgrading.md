@@ -6,8 +6,8 @@ ICC is beta: minor versions can change configuration or behaviour. Read the [cha
 
 | Artifact | Tags | Pin in production |
 |---|---|---|
-| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.8.0-beta` |
-| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.8.0-beta` |
+| Image `ghcr.io/boka89/infracommandcenter` | `X.Y.Z-<alpha|beta>` per release; `alpha` / `beta` (latest release of that channel); `main` and `sha-<commit>` (builds of the main branch, unreleased) | a release tag, e.g. `0.8.1-beta` |
+| Chart `oci://ghcr.io/boka89/charts/infra-command-center` | `X.Y.Z-<alpha|beta>`, same as the app version | `--version 0.8.1-beta` |
 | Git tag | `vX.Y.Z-beta` (earlier `vX.Y.Z-alpha`) | for installs from a checkout or Argo CD `targetRevision` |
 
 The chart's `image.tag` defaults to its `appVersion`, so pinning the chart version pins the image. If you set `image.tag` explicitly, change it together with the chart version. Do not run `main`, `alpha` or `beta` in production: the version would change on every restart.
@@ -69,3 +69,4 @@ A rollback keeps the data volume (chat JSON files, `jobs.json`, `audit.jsonl`); 
 | 0.7.1 | Nothing to change. **RADIUS on Kubernetes users should upgrade**: 0.7.0 and older load new NAS clients, shared secrets and renewed certificates only after a restart of the RADIUS pods. A RADIUS condition without a value is now refused on save; check that no rule shows "any" where you meant to limit it. `radius.nasSecret` is optional. New: `ICC_CA_FILE` (chart: `trustedCA`) and `ICC_GIT_TIMEOUT` ([configuration.md](configuration.md)). Docker Compose with PKI: take the new `docker-compose.yml` (it adds `ca-init`) and run `chmod 644 deploy/compose/pki/root_ca.crt` |
 | 0.7.2 | Nothing to change. The RADIUS pods restart one after the other during the upgrade; from this version each one stops at once instead of after 30 seconds. K3s with two RADIUS servers on its built-in ServiceLB: check the node labels in [radius-pki.md](radius-pki.md). |
 | 0.8.0 | Nothing to change. New page Design › Blueprints; it is empty until the configuration repository has a `blueprints/` folder ([configuration.md](configuration.md#the-configuration-repository)) |
+| 0.8.1 | Nothing breaks. **Proxmox users should change the scrape job** so that every node is asked: use the target list `/sd/proxmox.json` ([monitoring.md](monitoring.md#proxmox)). With a job that asks one node, all Proxmox data still stops when that node is down; ICC now sends an alarm for that. |

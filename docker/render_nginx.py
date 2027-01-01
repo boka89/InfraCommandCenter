@@ -229,6 +229,7 @@ http {{
         listen {sd_port};
         server_name _;
         location = /sd/probes.json {{ proxy_pass http://{api}/papi/sd/probes; }}
+        location = /sd/proxmox.json {{ proxy_pass http://{api}/papi/sd/proxmox; }}
         location = /sd/pki/intermediate.crl {{ proxy_pass http://{api}/papi/pki/public/intermediate.crl; }}
         location /sd/radius/ {{   # RADIUS agents: policy bundle, login events, server certificate (bearer token)
             client_max_body_size 2m;

@@ -161,6 +161,36 @@ def main():
         m = {k: [] for k in A.QUERIES} | {"k8s": [({"node": "a"}, 0.0), ({"node": "b"}, 0.0)]}
         check("a whole cluster down is P1", A.evaluate(inv, m)["other:Kubernetes cluster:hq"]["level"] == 3)
 
+        # Proxmox: three nodes, each one asked for itself, each one reports the whole cluster
+        inv = {"sites": [], "services": [], "nodes": [{"id": f"p{i}", "name": f"P{i}", "site": "hq", "pve": f"node/p{i}"} for i in (1, 2, 3)] + [{"id": "vm", "name": "VM", "site": "hq", "pve": "qemu/100"}]}
+
+        def pve(asked, views):   # views: {asked node: {id: value}}
+            return {k: [] for k in A.QUERIES} | {"pveAsk": [({"pve_node": f"node/p{i}"}, float(v)) for i, v in asked.items()],
+                                                 "pve": [({"id": k, "instance": f"p{i}"}, float(v)) for i, view in views.items() for k, v in view.items()]}
+        full = {"cluster/c": 1, "node/p1": 1, "node/p2": 1, "node/p3": 1, "qemu/100": 1}
+        off1 = full | {"node/p1": 0}
+        up = pve({1: 1, 2: 1, 3: 1}, {1: full, 2: full, 3: full})
+        one = pve({1: 0, 2: 1, 3: 1}, {2: off1, 3: off1})
+        gone = pve({1: 0, 2: 0, 3: 0}, {})
+        check("proxmox: all nodes up", A.evaluate(inv, up) == {}, A.evaluate(inv, up))
+        f = A.evaluate(inv, one)
+        check("proxmox: a node that does not answer is down, the others are not", list(f) == ["node:p1"] and "not answering" in f["node:p1"]["why"] and f["node:p1"]["level"] == 2, f)
+        f = A.evaluate(inv, pve({1: 0, 2: 1, 3: 1}, {2: full, 3: full}))
+        check("proxmox: down even when the others still see it", list(f) == ["node:p1"] and "still see it" in f["node:p1"]["why"], f)
+        cut = {"cluster/c": 0, "node/p1": 1, "node/p2": 0, "node/p3": 0, "qemu/100": 0}
+        f = A.evaluate(inv, pve({1: 1, 2: 1, 3: 1}, {1: cut, 2: off1, 3: off1}))
+        check("proxmox: a node without quorum does not take the others down", list(f) == ["node:p1"], f)
+        f = A.evaluate(inv, gone)
+        check("proxmox: nobody answers = one alarm", list(f) == ["other:Proxmox metrics"] and f["other:Proxmox metrics"]["level"] == 2, f)
+        old = pve({}, {})
+        check("proxmox: never set up = no alarm, went quiet = alarm", A.evaluate(inv, old) == {} and list(A.evaluate(inv, old, True)) == ["other:Proxmox metrics"])
+        s = {"open": {}}
+        [A.step(t, A.evaluate(inv, one), s, A.no_data(inv, one)) for t in (0, 60)]
+        r = [A.step(t, A.evaluate(inv, gone), s, A.no_data(inv, gone)) for t in (120, 180, 240)]
+        check("proxmox: no data is not OK again", not any(e for _, e in r) and set(s["open"]) == {"node:p1", "other:Proxmox metrics"}, (r, s))
+        r = [A.step(t, A.evaluate(inv, up), s, A.no_data(inv, up)) for t in (300, 360)]
+        check("proxmox: OK again when it is seen again", len(r[1][1]) == 2 and not s["open"], (r, s))
+
         # lockout: per person and address, not for the whole office behind one proxy address
         bad, office = Client("198.51.100.7"), Client("198.51.100.7")
         check("lockout after 5 wrong passwords", [bad.login("eve", "x") for _ in range(6)] == [401] * 5 + [429])

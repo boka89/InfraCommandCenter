@@ -2,6 +2,21 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.8.1-beta] — 2027-01-01
+
+What happens when a Proxmox node goes offline, asked by a reader of the Proxmox forum.
+
+### Added
+- **Every Proxmox node is asked for itself.** The new target list `/sd/proxmox.json` has all nodes of the inventory. A node that stops answering is down, and the others keep reporting the cluster. Existing Proxmox scrape jobs need a small change for this: see [monitoring.md](docs/monitoring.md#proxmox).
+- The Proxmox exporter can be deployed with ICC (chart: `monitoring.proxmox`, compose: profile `proxmox`).
+
+### Fixed
+- **No data is no longer reported as "OK again".** When Proxmox, probe, Kubernetes or Argo CD data stopped, open alarms that depended on it were closed. They now stay open until ICC can see the item again.
+- When all Proxmox data stops, a P2 alarm is sent. Before, only the Alarms page had a notice.
+- Item charts end at the current time, show gaps, and say "no data for 3h 0m" when the last value is old. Before, an old value was called "now".
+- A guest whose Proxmox node is offline shows an unknown state. Before, it could stay "up" with its last values, because Proxmox repeats them for a while.
+- A node that lost the cluster quorum can no longer make the others look offline.
+
 ## [0.8.0-beta] — 2027-01-01
 
 ### Added
