@@ -1155,3 +1155,18 @@ body.no-edit :is(#t-new, #t-edit, #t-del, [data-dact="new"], [data-dact="edit"],
   .acc-rules td:nth-child(3)::before, .acc-people td:nth-child(4)::before { content: "AI"; margin-right: 8px; color: var(--muted); font-size: 12.5px; }
   .acc-find { flex-wrap: wrap; } .acc-search { flex: 1 1 100%; max-width: none; }
 }
+
+/* Design › Blueprints */
+.bp-side .lbl { color: var(--faint); font: 600 12.5px/1.4 var(--font); padding-bottom: 0; }
+.bp-side a { overflow-wrap: break-word; }
+.bp-main { min-width: 0; }
+.bp-head { flex-wrap: wrap; }
+.bp-head h2 { overflow-wrap: anywhere; min-width: 0; }
+.bp-read h3 { margin: 18px 0 6px; }
+.bp-kv { grid-template-columns: minmax(110px, 170px) minmax(0, 1fr); }
+.bp-kv dt { text-transform: none; letter-spacing: 0; }
+.bp-ul { margin: 6px 0 10px; padding-left: 20px; }
+.bp-t td { vertical-align: top; }
+.bp-pre { margin: 6px 0; padding: 12px; max-height: 70vh; overflow: auto; background: var(--code); border: 1px solid var(--border2); border-radius: var(--r-sm); font: 13px/1.55 var(--mono); }
+.bp-note { font-size: 12.5px; margin-top: 6px; }
+.bp-read pre { overflow-x: auto; }

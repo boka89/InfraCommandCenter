@@ -1,0 +1,8 @@
+# Network of a new site.
+addressing:
+  subnet: 10.{site}.{vlan}.0/24
+  gateway: first address
+vlans:
+  - {name: Servers, vlan: 1, dhcp: false, desc: "Servers, NAS, hypervisors"}
+  - {name: Clients, vlan: 10, dhcp: true, desc: Computers and phones}
+  - {name: Guests, vlan: 20, dhcp: true, desc: Guest Wi-Fi}

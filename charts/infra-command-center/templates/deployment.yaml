@@ -136,6 +136,9 @@ spec:
             {{- with .Values.docs.dir }}
             - {name: ICC_DOCS_DIR, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.blueprints.dir }}
+            - {name: ICC_BLUEPRINTS_DIR, value: {{ . | quote }}}
+            {{- end }}
             {{- if .Values.pki.enabled }}
             {{- if not .Values.pki.provisionerSecret }}{{ fail "pki.provisionerSecret is required (create it with scripts/icc_pki_init.sh)" }}{{ end }}
             - {name: ICC_PKI_URL, value: {{ include "icc.pkiUrl" . | quote }}}

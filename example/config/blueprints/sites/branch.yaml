@@ -1,0 +1,10 @@
+# Standard branch office.
+network: network.yaml
+hosts:
+  - {role: GW01, type: network, desc: "Gateway, firewall, VPN to headquarters"}
+  - {role: SW01, type: network, desc: PoE switch}
+  - {role: AP01, type: network, desc: Wi-Fi access point}
+checklist:
+  - VPN to headquarters is up
+  - Monitoring reaches every host
+  - Credentials are in the company vault

@@ -22,6 +22,7 @@ import yaml
 import icc_access
 import icc_alerts
 import icc_backup
+import icc_blueprints
 import icc_docs
 import icc_ipam
 import icc_ldap
@@ -33,7 +34,7 @@ import icc_tls
 
 icc_tls.install()
 
-VERSION = os.environ.get("ICC_VERSION", "0.7.3-beta")
+VERSION = os.environ.get("ICC_VERSION", "0.8.1-beta")
 E = os.environ.get
 
 
@@ -80,6 +81,7 @@ NOTIFY_SECRET = E("ICC_NOTIFY_SECRET", "")
 METRICS_URL = E("ICC_METRICS_URL", "")                # only reported as a feature flag; nginx does the proxying
 DOCS_URL = E("ICC_DOCS_URL", "").rstrip("/")           # optional external MkDocs site (legacy search)
 DOCS_DIR = E("ICC_DOCS_DIR", "").strip("/")            # integrated docs: Markdown in the config repo (default <config path>/docs)
+BLUEPRINTS_DIR = E("ICC_BLUEPRINTS_DIR", "").strip("/")  # blueprints: text files in the config repo (default <config path>/blueprints)
 GRAFANA_URL = E("ICC_GRAFANA_URL", "").rstrip("/")
 
 REPO_DIR = os.path.join(DATA, "repo")
@@ -184,6 +186,10 @@ def fp(name):
 
 def docs():
     return icc_docs.Docs(REPO_DIR, DOCS_DIR or rp("docs"))
+
+
+def blueprints():
+    return icc_blueprints.Blueprints(REPO_DIR, BLUEPRINTS_DIR or rp("blueprints"))
 
 
 def docs_head():
@@ -3371,6 +3377,22 @@ class H(BaseHTTPRequestHandler):
                         isdir = os.path.isdir(os.path.join(REPO_DIR, path))
                         out.append({"name": name, "path": path, "desc": desc, "url": web_url(path, tree=isdir), "history": git_history(path, 1)})
                 return self.send(200, {"files": out, "repo": git_web(), "remote": re.sub(r"//[^@/]+@", "//", REPO) if REPO else ""})
+            if p == "/papi/blueprints":
+                with git_lock:
+                    repo_sync()
+                    bp = blueprints()
+                    return self.send(200, {"path": bp.rel, "url": web_url(bp.rel, tree=True), "files": bp.files() if bp.enabled() else []})
+            if p == "/papi/blueprints/file":
+                with git_lock:
+                    repo_sync()
+                    bp, rel = blueprints(), (qs.get("path") or [""])[0]
+                    v = bp.view(rel)
+                    if not v:
+                        return self.send(404, {"error": "No such blueprint file."})
+                    repo_path = f"{bp.rel}/{rel}"
+                    v.update(url=web_url(urllib.parse.quote(repo_path)), history=git_history(f":(literal){repo_path}", 30))
+                v["data"] = json.loads(json.dumps(v["data"], default=str, skipkeys=True))
+                return self.send(200, v)
             if p == "/papi/history":
                 path = (qs.get("path") or [""])[0]
                 with git_lock:
@@ -3546,6 +3568,31 @@ class H(BaseHTTPRequestHandler):
             audit_note = _git("rev-parse", "--short", "HEAD").strip()
         return self.send(200, {"ok": True, "path": rel, "commit": audit_note, "url": commit_url(audit_note)})
 
+    def blueprint_save(self, s, b):
+        """edit an existing blueprint: {path, text, sha of the version the editor started from}"""
+        rel, text = str(b.get("path") or ""), str(b.get("text") or "").replace("\r\n", "\n")
+        text = text if text.endswith("\n") else text + "\n"
+        if not icc_blueprints.editable(rel):
+            return self.send(400, {"error": "Only YAML and Markdown blueprints can be edited here."})
+        try:
+            icc_blueprints.check(rel, text)
+        except ValueError as ex:
+            return self.send(400, {"error": str(ex)})
+        with git_write:
+            repo_sync(force=True)
+            bp = blueprints()
+            old = bp.read(rel)
+            if old is None:
+                return self.send(404, {"error": "No such blueprint file."})
+            if icc_blueprints.sha(old) != b.get("sha"):
+                return self.send(409, {"error": "The file changed in Git meanwhile. Copy your text, discard and edit again."})
+            if old != text:
+                with open(bp.path(rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                if not commit_push(s, f"blueprints: edit {rel} (by {s['u']} via ICC)", [f":(literal){bp.rel}/{rel}"]):
+                    return self.send(409, {"error": "Someone else pushed at the same time. Save again."})
+        return self.send(200, {"ok": True, "path": rel, "sha": icc_blueprints.sha(text), "unchanged": old == text})
+
     def do_POST(self):
         p = urlparse(self.path).path
         try:
@@ -3624,6 +3671,8 @@ class H(BaseHTTPRequestHandler):
                 return
             if p == "/papi/docs/page":
                 return self.docs_save(s, self.body(2_100_000))
+            if p == "/papi/blueprints/file":
+                return self.blueprint_save(s, self.body(1_600_000))
             b = self.body(400_000 if p == "/papi/avatar" else 65536)
             if p == "/papi/todo":
                 return self.send(200, {"tasks": edit_todo(s, "create", b)})

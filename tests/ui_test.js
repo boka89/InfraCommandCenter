@@ -5,7 +5,7 @@ const { chromium } = require("playwright");
 const [, , URL, FAKE] = process.argv;
 let fails = 0;
 const check = (name, ok, info = "") => { console.log(`${ok ? "ok   " : "FAIL "}${name}${!ok && info !== "" ? `  (${typeof info === "string" ? info : JSON.stringify(info)})` : ""}`); if (!ok) fails++; };
-const PAGES = ["", "alarms", "design", "config", "devices", "services", "topology", "networks", "endpoints", "netdev", "planner", "changelog", "docs", "hermes", "access", "access?v=directory", "access?v=agent", "access?v=history"];
+const PAGES = ["", "alarms", "design", "blueprints", "config", "devices", "services", "topology", "networks", "endpoints", "netdev", "planner", "changelog", "docs", "hermes", "access", "access?v=directory", "access?v=agent", "access?v=history"];
 
 (async () => {
   const b = await chromium.launch();
@@ -69,6 +69,18 @@ const PAGES = ["", "alarms", "design", "config", "devices", "services", "topolog
   await open(p, "access?v=directory"); await p.waitForSelector(".acc-srv");
   check("directory tab: server state", /LDAPS/.test(await p.textContent(".acc-srv")), await p.textContent(".acc-srv"));
   check("directory tab: no bind password", !(await p.content()).includes("reader-pw"));
+
+  // Blueprints: readable view, edit, refused YAML, save
+  await open(p, "blueprints?f=network.yaml"); await p.waitForSelector(".bp-t");
+  check("blueprints: YAML shows as a table", /Guest Wi-Fi/.test(await p.textContent(".bp-t")));
+  await p.click('[data-bp="edit"]'); await p.waitForSelector("#bp-text");
+  const bpText = await p.inputValue("#bp-text");
+  await p.fill("#bp-text", "a: [1"); await p.click("[data-sb-save]"); await p.waitForSelector(".deditor .dnote.bad");
+  check("blueprints: broken YAML is refused, the text stays", /line/.test(await p.textContent(".deditor .dnote.bad")) && (await p.inputValue("#bp-text")) === "a: [1");
+  await p.fill("#bp-text", bpText.replace("Guest Wi-Fi", "Visitors")); await p.click("[data-sb-save]"); await p.waitForSelector(".bp-t");
+  check("blueprints: saved and shown", /Visitors/.test(await p.textContent(".bp-t")), await p.textContent(".bp-main"));
+  await open(dan, "blueprints?f=network.yaml"); await dan.waitForSelector(".bp-t");
+  check("blueprints: a viewer reads but cannot edit", !(await dan.isVisible('[data-bp="edit"]')));
 
   // keyboard
   await open(p, "planner"); await p.waitForSelector(".task, [data-task]");

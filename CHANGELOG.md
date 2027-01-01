@@ -2,7 +2,7 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
-## [0.7.3-beta] — 2026-12-31
+## [0.8.1-beta] — 2027-01-01
 
 What happens when a Proxmox node goes offline, asked by a reader of the Proxmox forum.
 
@@ -16,6 +16,13 @@ What happens when a Proxmox node goes offline, asked by a reader of the Proxmox 
 - Item charts end at the current time, show gaps, and say "no data for 3h 0m" when the last value is old. Before, an old value was called "now".
 - A guest whose Proxmox node is offline shows an unknown state. Before, it could stay "up" with its last values, because Proxmox repeats them for a while.
 - A node that lost the cluster quorum can no longer make the others look offline.
+
+## [0.8.0-beta] — 2027-01-01
+
+### Added
+- **Design › Blueprints**: the standards and templates that new sites, servers and apps are built from, kept as text files in the configuration repository. YAML shows as readable tables, every file has its history, and administrators can edit YAML and Markdown in the browser. Save checks the syntax and commits to Git. Blueprints never change what already exists; scripts in the folder are shown but not editable.
+- `ICC_BLUEPRINTS_DIR` for a blueprints folder outside the configuration path (default `<config path>/blueprints`).
+- The example configuration has a small set of blueprints.
 
 ## [0.7.2-beta] — 2026-12-23
 
