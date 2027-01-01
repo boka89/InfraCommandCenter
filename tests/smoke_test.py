@@ -165,6 +165,37 @@ def main():
         check("docs new page", st4 == 200 and call(op, "GET", "/papi/docs/page?path=runbooks/new-page.md")[1].get("title") == "New", d4)
         st5, _, _ = call(op, "POST", "/papi/docs/page", {"path": "../icc.yaml", "text": "x", "sha": ""})
         check("docs path outside refused", st5 == 400)
+        # blueprints
+        st, d, _ = call(op, "GET", "/papi/blueprints")
+        check("blueprints list", st == 200 and [f["group"] for f in d["files"]] == ["Standards", "Standards", "Sites", "Template: web-app"] and d["files"][1]["desc"] == "Network of a new site", d)
+        bf = "/papi/blueprints/file"
+        st, d, _ = call(op, "GET", bf + "?path=network.yaml")
+        check("blueprint: parsed, with history", st == 200 and d["data"]["vlans"][1]["vlan"] == 10 and d["editable"] and len(d["history"]) == 1, d)
+        st2, d2, _ = call(op, "POST", bf, {"path": "network.yaml", "text": d["text"].replace("vlan: 20", "vlan: 30"), "sha": d["sha"]})
+        st3, d3, _ = call(op, "GET", bf + "?path=network.yaml")
+        check("blueprint edit commits", st2 == 200 and d3["data"]["vlans"][2]["vlan"] == 30 and len(d3["history"]) == 2 and d3["sha"] == d2["sha"], (d2, d3))
+        check("blueprint stale edit refused", call(op, "POST", bf, {"path": "network.yaml", "text": "a: 1", "sha": d["sha"]})[0] == 409)
+        st4, d4, _ = call(op, "POST", bf, {"path": "network.yaml", "text": "a: [1", "sha": d3["sha"]})
+        check("blueprint: broken YAML refused", st4 == 400 and "line" in d4["error"], d4)
+        tp = "templates/web-app/compose.yaml"
+        st, d, _ = call(op, "GET", bf + "?path=" + tp)
+        st2, d2, _ = call(op, "POST", bf, {"path": tp, "text": d["text"] + "# end\n", "sha": d["sha"]})
+        check("blueprint template: placeholders can be saved", d["template"] and d["data"] is None and st2 == 200, (d, d2))
+        bd = os.path.join(data, "repo", "blueprints")
+        os.makedirs(os.path.join(bd, "templates", "x", "app_[[name]]"))
+        for n, t in (("build.py", "print(1)\n"), ("templates/x/app_[[name]]/v.yaml", "a: 1\n")):
+            with open(os.path.join(bd, n), "w") as fh:
+                fh.write(t)
+        os.symlink(os.path.join(data, "repo", "icc.yaml"), os.path.join(bd, "link.yaml"))
+        tq = "templates/x/app_[[name]]/v.yaml"
+        st, d, _ = call(op, "GET", bf + "?path=" + urllib.parse.quote(tq))
+        st2, d2, _ = call(op, "POST", bf, {"path": tq, "text": "a: 2\n", "sha": d["sha"]})
+        st3, d3, _ = call(op, "GET", bf + "?path=" + urllib.parse.quote(tq))
+        check("blueprint: [[name]] in the path", st == 200 and st2 == 200 and d3["data"] == {"a": 2} and len(d3["history"]) == 1, (d, d2, d3))
+        st, d, _ = call(op, "GET", bf + "?path=build.py")
+        check("blueprint script: shown, not editable", st == 200 and not d["editable"] and call(op, "POST", bf, {"path": "build.py", "text": "x", "sha": d["sha"]})[0] == 400, d)
+        check("blueprint path outside refused", all(call(op, "GET", bf + "?path=" + x)[0] == 404 for x in ("../icc.yaml", "sites/../../icc.yaml", "link.yaml", "/etc/passwd", "", "sites"))
+              and call(op, "POST", bf, {"path": "../icc.yaml", "text": "a: 1", "sha": ""})[0] == 404)
         st, d, _ = call(op, "GET", "/papi/hermes/health")
         check("no agent -> health false", st == 200 and d["ok"] is False)
         # OIDC: /papi/oidc/login -> mock /authorize -> /papi/oidc/callback -> session cookie

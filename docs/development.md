@@ -6,6 +6,7 @@ ICC has no build step: the web UI is vanilla JavaScript in `app/web/`, the API i
 |---|---|
 | `app/api/icc_api.py` | API server (standard library + PyYAML, ldap3), all `ICC_*` settings |
 | `app/api/icc_docs.py` | Integrated docs (python-markdown + pymdown-extensions) |
+| `app/api/icc_blueprints.py` | Blueprints (files, syntax check) |
 | `app/api/icc_ipam.py` | Networks (IPAM) and UniFi controller client |
 | `app/api/icc_pki.py` | PKI: step-ca client (provisioner tokens via the openssl CLI), certificate/CSR/CRL parsing |
 | `app/api/icc_radius.py`, `icc_radius_policy.py` | RADIUS: configuration model and bundle; the login decision (shared with the agent) |

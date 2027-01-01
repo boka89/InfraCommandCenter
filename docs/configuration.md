@@ -61,6 +61,7 @@ See [auth.md](auth.md): `ICC_AUTH_PROVIDERS` (default `local`), `ICC_ADMIN_USER`
 | `ICC_METRICS_AUTH_HEADER` | Optional `Authorization` header value for the metrics backend |
 | `ICC_GRAFANA_URL` | Grafana URL (bundled: `<public url>/grafana`); its origin is allowed in the CSP `frame-src`, so public dashboards can be embedded |
 | `ICC_DOCS_DIR` | Repo-relative folder of the integrated docs (default `<config path>/docs`) |
+| `ICC_BLUEPRINTS_DIR` | Repo-relative folder of the blueprints (default `<config path>/blueprints`; chart: `blueprints.dir`) |
 | `ICC_DOCS_URL` | Legacy: external MkDocs site whose `search/search_index.json` is searched when the repo has no docs folder |
 
 ### Alarms and backup
@@ -143,7 +144,15 @@ icons/            extra service icons
 settings/users/<login>.yaml    written by ICC (theme, time zone); <login>.jpg|png|webp profile picture
 settings/hermes/<login>.yaml   written by ICC (chat folders + instructions)
 docs/             integrated documentation: Markdown pages, optional nav.yml, assets/ (icons, images, docs.css)
+blueprints/       standards and templates for new sites, servers and apps (optional)
 ```
+
+**blueprints/**: text files shown on Design › Blueprints. Files directly in the folder are listed as Standards, a
+sub-folder is a group of its own (`sites/`), and each folder in `templates/` is one template. The first comment of a YAML
+file is its description. Administrators can edit `.yaml`, `.yml` and `.md` files there; saving checks the YAML syntax and
+commits to Git as the signed-in user. Files with `{{ }}` or `[[name]]` placeholders are saved without that check. Other
+text files (scripts) are shown but only changed in Git. New files are added in Git or by the AI. ICC does not apply
+blueprints to anything: building from one is a job for you or the AI.
 
 **docs/**: every `*.md` is a page (front matter `title:` optional), searchable and editable on the Docs page; saving
 commits to Git as the signed-in user. `nav.yml` orders the page tree (MkDocs `nav:` syntax); without it the tree

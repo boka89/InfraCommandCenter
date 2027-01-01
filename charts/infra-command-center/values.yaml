@@ -169,6 +169,10 @@ docs:
   dir: ""
   url: ""
 
+blueprints:
+  # Standards and templates for new sites, servers and apps (Design > Blueprints): a folder of the config repo.
+  dir: ""                 # default <config.path>/blueprints
+
 # ---------------------------------------------------------------- secrets vault (optional)
 # Deploy Vaultwarden for the organisation (or keep using your own vault: then leave this off).
 vaultwarden:

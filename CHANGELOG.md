@@ -2,6 +2,13 @@
 
 All notable changes to ICC. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions follow [SemVer](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [0.8.0-beta] — 2027-01-01
+
+### Added
+- **Design › Blueprints**: the standards and templates that new sites, servers and apps are built from, kept as text files in the configuration repository. YAML shows as readable tables, every file has its history, and administrators can edit YAML and Markdown in the browser. Save checks the syntax and commits to Git. Blueprints never change what already exists; scripts in the folder are shown but not editable.
+- `ICC_BLUEPRINTS_DIR` for a blueprints folder outside the configuration path (default `<config path>/blueprints`).
+- The example configuration has a small set of blueprints.
+
 ## [0.7.2-beta] — 2026-12-23
 
 A second homelab test, this time with real network access: a virtual switch and access point with 802.1X, two RADIUS servers on two nodes, PCs, cameras and a virtual Android phone.

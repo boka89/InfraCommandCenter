@@ -787,6 +787,7 @@ const _invRaw = PAGES.inventory;
 PAGES.topology = (p) => { S.f.view = "tree"; return _invRaw(p, "Topology"); };
 PAGES.sites = () => (window.sitesPage ? window.sitesPage() : "");
 PAGES.config = () => (window.configPage ? window.configPage() : "");
+PAGES.blueprints = (p) => (window.blueprintsPage ? window.blueprintsPage(p) : "");
 PAGES.networks = () => (window.networksPage ? window.networksPage() : "");
 PAGES.activity = (p) => (window.activityPage ? window.activityPage(p) : "");
 PAGES.endpoints = (p) => (window.endpointsPage ? window.endpointsPage(p) : "");
@@ -794,7 +795,7 @@ PAGES.endpoints = (p) => (window.endpointsPage ? window.endpointsPage(p) : "");
    wrapper below captures PAGES[r] at load and would otherwise freeze on undefined */
 PAGES.netdev = (p) => (window.netdevPage ? window.netdevPage(p) : "");
 for (const v of ["rules", "nas", "log", "ca", "certs"]) PAGES[v] = (_p, _v = v) => (window.policyPage ? window.policyPage(_v) : "");
-/* menu groups: Overview = overview/alarms, Design = sites/config, Inventory = what exists + how it is doing (devices, services,
+/* menu groups: Overview = overview/alarms, Design = sites/blueprints/config, Inventory = what exists + how it is doing (devices, services,
    kubernetes, topology, networks, dashboards; one page per item at #/item), Changelog = changes/admin activity */
 PAGES.devices = PAGES.inventory;
 /* Policy holds everything about network access: the BYOD endpoints, the network devices, RADIUS policy and the PKI.
@@ -802,7 +803,7 @@ PAGES.devices = PAGES.inventory;
 window.POLICY_ROUTES = ["policy", "endpoints", "netdev", "rules", "nas", "log", "ca", "certs"];
 const GROUPS = {
   overview: [["overview", "Overview"], ["alarms", "Alarms"]],
-  design: [["sites", "Sites"], ["config", "Config"]],
+  design: [["sites", "Sites"], ["blueprints", "Blueprints"], ["config", "Config"]],
   inventory: [["devices", "Devices"], ["services", "Services"], ["k8s", "Kubernetes"], ["topology", "Topology"], ["networks", "Networks"], ["monitoring", "Dashboards"]],
   policy: [["endpoints", "Endpoints"], ["netdev", "Network devices"], ["rules", "RADIUS policy"], ["log", "RADIUS Logs"], ["ca", "Certificate authority"], ["certs", "Certificates"]],
   changelog: [["changelog", "Changes"], ["activity", "Admin activity"]],
