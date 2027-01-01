@@ -81,6 +81,7 @@ The container entrypoint (`docker/entrypoint.sh`) renders `/tmp/nginx/nginx.conf
 | Networks: Push to UniFi | a line in `changelog.md` |
 | Policy / RADIUS tab: issue or revoke a certificate | `pki/certs/<serial>.yaml` + a line in `changelog.md` |
 | Policy: RADIUS rules, NAS clients, defaults | `radius.yaml` + a line in `changelog.md` |
+| Design › Blueprints: edit a file | the file in `blueprints/` |
 | RADIUS tab: device settings | `radius-devices.yaml` + a line in `changelog.md` |
 | Inventory › Endpoints: add, remove, onboarding settings | `endpoints.yaml` (settings: `radius.yaml`) + a line in `changelog.md` |
 | Onboarding page: a device enrolls | `endpoints.yaml` + `pki/certs/<serial>.yaml` + a line in `changelog.md` (committed as "Onboarding via ICC") |
@@ -115,7 +116,7 @@ ICC is a client of the [Hermes Agent API server](https://github.com/NousResearch
 | Page | Content | Source |
 |---|---|---|
 | Overview › Overview / Alarms | Incident priority (P1/P2/P3) per site and building, capacity, Kubernetes state, recent changes, top Planner tasks; all open alarms with *Check & fix* | inventory + metrics + `planner.md` + `changelog.md` |
-| Design | Site structure (region › site › building › floor) and config files with Git history | `structure.yaml`, `icc.yaml` `configFiles` |
+| Design | Site structure (region › site › building › floor), blueprints for new sites, servers and apps, and config files with Git history | `structure.yaml`, `blueprints/`, `icc.yaml` `configFiles` |
 | Inventory | Devices, Services, Kubernetes, Topology, Networks (IPAM), Dashboards; one page per device/service (Details, Metrics, Alarms, Changes, Docs) | `inventory.yaml`, `networks.yaml`, metrics, UniFi controllers |
 | Planner | Task board with *Execute with Hermes* | `planner.md` |
 | Changelog | Changes with numbers (`CHG-0001`), Admin activity (commits, AI runs, sign-ins) | `changelog.md`, Git log, `/data/jobs.json`, `/data/audit.jsonl` |

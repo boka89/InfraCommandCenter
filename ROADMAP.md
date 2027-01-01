@@ -1,6 +1,6 @@
 # Roadmap
 
-ICC is in **beta** (current release 0.7.0-beta). Priorities can change based on feedback, so open an issue to vote or propose. What shipped in each version is in the [changelog](CHANGELOG.md).
+ICC is in **beta** (current release 0.8.0-beta). Priorities can change based on feedback, so open an issue to vote or propose. What shipped in each version is in the [changelog](CHANGELOG.md).
 
 ## Shipped (0.1 – 0.5 alpha)
 - Single image (nginx + Python API), Helm chart and docker-compose
@@ -25,6 +25,9 @@ ICC is in **beta** (current release 0.7.0-beta). Priorities can change based on 
 - **Access page** with the LDAP / Active Directory status, people and group search, group members, block and unblock
 - **Alarms without a browser**: chat webhook, e-mail or the Hermes webhook
 - Encrypted backup and restore, private AI chats, keyboard access, phone layout
+
+## Shipped (0.8 beta)
+- **Blueprints**: standards and templates for new sites, servers and apps, readable and editable under Design
 
 ## Next
 - **RADIUS and PKI, next steps** ([radius-pki.md](docs/radius-pki.md)): user certificates, auto-renewal of device certificates, OCSP

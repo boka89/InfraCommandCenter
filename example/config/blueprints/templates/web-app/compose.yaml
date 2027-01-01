@@ -1,0 +1,6 @@
+# Web app on a Docker host.
+services:
+  [[name]]:
+    image: [[image]]
+    restart: unless-stopped
+    ports: ["[[port]]:80"]
